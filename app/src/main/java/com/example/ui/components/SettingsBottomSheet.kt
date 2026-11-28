@@ -55,13 +55,17 @@ fun SettingsBottomSheet(
     onApplySpeedPreset: (cooldownSeconds: Int, maxConcurrency: Int) -> Unit,
     onStripTrackingParamsChanged: (Boolean) -> Unit,
     onCaptureOutlinksChanged: (Boolean) -> Unit,
-    onSkipFirstArchiveChanged: (Boolean) -> Unit
+    onSkipFirstArchiveChanged: (Boolean) -> Unit,
+    onSkipRecentlyArchivedChanged: (Boolean) -> Unit
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var sliderValue by remember(settings.cooldownSeconds) {
+    var cooldownSlider by remember(settings.cooldownSeconds) {
         mutableIntStateOf(settings.cooldownSeconds)
+    }
+    var lanesSlider by remember(settings.maxConcurrency) {
+        mutableIntStateOf(settings.maxConcurrency)
     }
 
     ModalBottomSheet(
@@ -105,14 +109,14 @@ fun SettingsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Speed pipeline, outlinks & safe URL cleaning",
+                        text = "High-speed SPN2 pipeline, outlinks & URL rules",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // 1. Speed & Pipeline Concurrency Card
+            // 1. High-Throughput Speed & Pipeline Concurrency Card
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ext.surfaceElevated,
@@ -135,26 +139,48 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SpeedPresetPill(
-                            title = "Turbo",
+                            title = "Hyper",
+                            subtitle = "1s · 8 lanes",
+                            selected = settings.cooldownSeconds == 1 && settings.maxConcurrency == 8,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                cooldownSlider = 1
+                                lanesSlider = 8
+                                onApplySpeedPreset(1, 8)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preset_hyper")
+                        )
+                        SpeedPresetPill(
+                            title = "Fast",
+                            subtitle = "2s · 5 lanes",
+                            selected = settings.cooldownSeconds == 2 && settings.maxConcurrency == 5,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                cooldownSlider = 2
+                                lanesSlider = 5
+                                onApplySpeedPreset(2, 5)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preset_fast")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpeedPresetPill(
+                            title = "Balanced",
                             subtitle = "4s · 3 lanes",
                             selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 3,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                sliderValue = 4
+                                cooldownSlider = 4
+                                lanesSlider = 3
                                 onApplySpeedPreset(4, 3)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("preset_turbo")
-                        )
-                        SpeedPresetPill(
-                            title = "Balanced",
-                            subtitle = "8s · 2 lanes",
-                            selected = settings.cooldownSeconds == 8 && settings.maxConcurrency == 2,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                sliderValue = 8
-                                onApplySpeedPreset(8, 2)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -162,12 +188,13 @@ fun SettingsBottomSheet(
                         )
                         SpeedPresetPill(
                             title = "Gentle",
-                            subtitle = "15s · 1 lane",
-                            selected = settings.cooldownSeconds == 15 && settings.maxConcurrency == 1,
+                            subtitle = "10s · 1 lane",
+                            selected = settings.cooldownSeconds == 10 && settings.maxConcurrency == 1,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                sliderValue = 15
-                                onApplySpeedPreset(15, 1)
+                                cooldownSlider = 10
+                                lanesSlider = 1
+                                onApplySpeedPreset(10, 1)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -175,64 +202,87 @@ fun SettingsBottomSheet(
                         )
                     }
 
-                    // Concurrent Lanes selector
+                    // Concurrent Pipeline Lanes Slider (1x - 10x)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Parallel SPN2 Lanes",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = ext.cyanContainer,
+                            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
+                        ) {
                             Text(
-                                text = "Concurrent Pipeline Lanes",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Archives multiple URLs simultaneously and auto-throttles if SPN2 is busy.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "${lanesSlider}x Parallel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = ext.cyanAccent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
+
+                    Text(
+                        text = "Captures up to 10 URLs simultaneously with single-request batch polling and smart auto-throttling if SPN2 is busy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Slider(
+                        value = lanesSlider.toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = raw.roundToInt().coerceIn(
+                                BatchSettings.MIN_CONCURRENCY,
+                                BatchSettings.MAX_CONCURRENCY
+                            )
+                            if (snapped != lanesSlider) {
+                                lanesSlider = snapped
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            onConcurrencyChanged(lanesSlider)
+                        },
+                        valueRange = BatchSettings.MIN_CONCURRENCY.toFloat()..BatchSettings.MAX_CONCURRENCY.toFloat(),
+                        steps = (BatchSettings.MAX_CONCURRENCY - BatchSettings.MIN_CONCURRENCY - 1).coerceAtLeast(0),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("concurrency_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = ext.cyanAccent,
+                            activeTrackColor = ext.cyanAccent,
+                            inactiveTrackColor = ext.hairlineBorderStrong
+                        )
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        listOf(1, 2, 3).forEach { lane ->
-                            val selected = settings.maxConcurrency == lane
-                            Surface(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onConcurrencyChanged(lane)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("concurrency_lane_$lane"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) ext.cyanContainer else ext.surfaceObsidian,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (selected) ext.cyanAccent.copy(alpha = 0.65f) else ext.hairlineBorder
-                                )
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "${lane}x Parallel",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = "1x (Single)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textMuted
+                        )
+                        Text(
+                            text = "5x (Recommended)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.emeraldAccent
+                        )
+                        Text(
+                            text = "10x (Max)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textMuted
+                        )
                     }
 
-                    // Submission Pacing Slider (4s - 60s)
+                    // Submission Pacing Slider (1s - 60s)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -249,7 +299,7 @@ fun SettingsBottomSheet(
                             border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = "${sliderValue}s",
+                                text = "${cooldownSlider}s",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ext.cyanAccent,
@@ -259,25 +309,25 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Minimum gap between new URL submissions (measured from last submit, so slow captures never add extra wait).",
+                        text = "Minimum gap between new URL submissions. Measured between submit timestamps so slow pages never stall other lanes.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Slider(
-                        value = sliderValue.toFloat(),
+                        value = cooldownSlider.toFloat(),
                         onValueChange = { raw ->
                             val snapped = raw.roundToInt().coerceIn(
                                 BatchSettings.MIN_COOLDOWN_SECONDS,
                                 BatchSettings.MAX_COOLDOWN_SECONDS
                             )
-                            if (snapped != sliderValue) {
-                                sliderValue = snapped
+                            if (snapped != cooldownSlider) {
+                                cooldownSlider = snapped
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
                         onValueChangeFinished = {
-                            onCooldownChanged(sliderValue)
+                            onCooldownChanged(cooldownSlider)
                         },
                         valueRange = BatchSettings.MIN_COOLDOWN_SECONDS.toFloat()..BatchSettings.MAX_COOLDOWN_SECONDS.toFloat(),
                         modifier = Modifier
@@ -295,17 +345,17 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "4s (Fast)",
+                            text = "1s (Hyper)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.textMuted
                         )
                         Text(
-                            text = "8s (Default)",
+                            text = "2s (Default)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
                         )
                         Text(
-                            text = "60s (Safe)",
+                            text = "60s (Slow)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.textMuted
                         )
@@ -313,10 +363,23 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // 2. Archive Linked Pages / Websites Inside URL (capture_outlinks)
+            // 2. Skip Recently Archived (24h) — huge speed boost for large lists
+            OptionToggleCard(
+                title = stringResource(R.string.skip_recent_label),
+                subtitle = stringResource(R.string.skip_recent_desc),
+                paramTag = if (settings.skipRecentlyArchived) "Active · if_not_archived_within=1d" else "Off · Always forces a fresh capture",
+                checked = settings.skipRecentlyArchived,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSkipRecentlyArchivedChanged(it)
+                },
+                testTag = "toggle_skip_recent"
+            )
+
+            // 3. Archive Linked Pages / Websites Inside URL (capture_outlinks)
             OptionToggleCard(
                 title = "Archive Linked Pages & Websites",
-                subtitle = "Also archive outgoing links contained inside each submitted webpage (capture_outlinks=1). Automatically uses 1 lane to protect slots.",
+                subtitle = "Also archive outgoing links contained inside each submitted webpage (capture_outlinks=1). Auto-caps to 2 lanes to protect SPN2 slots.",
                 paramTag = if (settings.captureOutlinks) "Enabled · Archiving page + outlinks" else "Off · Only submitted URLs archived",
                 checked = settings.captureOutlinks,
                 onCheckedChange = {
@@ -326,7 +389,7 @@ fun SettingsBottomSheet(
                 testTag = "toggle_capture_outlinks"
             )
 
-            // 3. Safe Optional Tracking Parameter Cleaner (Bengali / Unicode / Numeric-ID safe!)
+            // 4. Safe Optional Tracking Parameter Cleaner (Bengali / Unicode / Numeric-ID safe!)
             OptionToggleCard(
                 title = "Remove Tracking Parameters",
                 subtitle = "Optional (off by default). Safely strips known ad/analytics query keys (utm_*, fbclid, gclid, etc.) without touching Bengali/Unicode paths, percent-encoding, or numeric IDs.",
@@ -339,7 +402,7 @@ fun SettingsBottomSheet(
                 testTag = "toggle_strip_tracking"
             )
 
-            // 4. Skip First Archive Check
+            // 5. Skip First Archive Check
             OptionToggleCard(
                 title = stringResource(R.string.skip_first_archive_label),
                 subtitle = stringResource(R.string.skip_first_archive_desc),

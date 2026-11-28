@@ -100,10 +100,10 @@ fun TopHeaderBar(
                     label = "header_title"
                 ) { tab ->
                     Text(
-                        text = if (tab == AppTab.ARCHIVE) {
-                            stringResource(R.string.app_name)
-                        } else {
-                            stringResource(R.string.tab_history)
+                        text = when (tab) {
+                            AppTab.ARCHIVE -> stringResource(R.string.app_name)
+                            AppTab.HISTORY -> stringResource(R.string.tab_history)
+                            AppTab.TOOLS -> stringResource(R.string.tab_tools)
                         },
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -113,10 +113,10 @@ fun TopHeaderBar(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (uiState.activeTab == AppTab.ARCHIVE) {
-                        stringResource(R.string.header_subtitle)
-                    } else {
-                        "${uiState.totalCount} total · Tap any item for full details"
+                    text = when (uiState.activeTab) {
+                        AppTab.ARCHIVE -> stringResource(R.string.header_subtitle)
+                        AppTab.HISTORY -> "${uiState.totalCount} total · Tap any item for full details"
+                        AppTab.TOOLS -> stringResource(R.string.tools_header_subtitle)
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -178,7 +178,9 @@ fun TopHeaderBar(
                     }
                 }
 
-                val hasActiveOptions = uiState.settings.stripTrackingParams || uiState.settings.captureOutlinks
+                val hasActiveOptions = uiState.settings.stripTrackingParams ||
+                    uiState.settings.captureOutlinks ||
+                    uiState.settings.skipRecentlyArchived
                 Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -344,9 +346,13 @@ private fun BatchProgressSummaryCard(
     val phase = uiState.workStatus.phase
     val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
         phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
-        phase == BatchArchiveWorker.PHASE_RETRYING
+        phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ||
+        phase == BatchArchiveWorker.PHASE_RETRYING ||
+        uiState.workStatus.isEnqueued
 
     val statusText = when {
+        uiState.workStatus.isEnqueued || phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ->
+            "Offline · auto-resumes when connected"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
             "Rate limit backoff · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
@@ -368,7 +374,6 @@ private fun BatchProgressSummaryCard(
         }
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
-        uiState.workStatus.isEnqueued -> "Waiting for network…"
         uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · ${uiState.queuedCount} queued"
         uiState.totalCount > 0 && !uiState.hasPendingWork -> "All ${uiState.totalCount} processed"
         else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"

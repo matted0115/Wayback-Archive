@@ -10,13 +10,19 @@ import com.example.data.local.SettingsStore
 import com.example.data.model.ArchiveStatus
 import com.example.data.model.BatchSettings
 import com.example.data.model.S3Credentials
+import com.example.data.network.CdxApiClient
+import com.example.data.network.CdxLookupResult
 import com.example.data.network.CredentialsVerifyResult
+import com.example.data.network.ServerLiveOverview
+import com.example.data.network.ServerTaskSnapshot
 import com.example.data.network.Spn2ApiClient
 import com.example.data.repository.ArchiveRepository
 import com.example.data.util.ExportFormatter
 import com.example.data.util.UrlParser
 import com.example.worker.BatchWorkCoordinator
 import com.example.worker.BatchWorkStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,7 +36,19 @@ import kotlinx.coroutines.launch
 
 enum class AppTab {
     ARCHIVE,
-    HISTORY
+    HISTORY,
+    TOOLS
+}
+
+enum class ToolsSubTab(val label: String) {
+    CDX_CHECKER("CDX Lookup"),
+    SERVER_STATUS("SPN2 Server")
+}
+
+enum class CdxResultFilter(val label: String) {
+    ALL("All"),
+    ARCHIVED("Archived"),
+    NOT_ARCHIVED("Not Archived")
 }
 
 enum class HistoryFilter(val label: String) {
@@ -53,6 +71,34 @@ sealed interface UiEvent {
     data object BatchCompletedHaptic : UiEvent
 }
 
+data class ToolsUiState(
+    val subTab: ToolsSubTab = ToolsSubTab.CDX_CHECKER,
+    val cdxInputText: String = "",
+    val cdxDetectedUrls: List<String> = emptyList(),
+    val cdxIsChecking: Boolean = false,
+    val cdxCheckedCount: Int = 0,
+    val cdxTotalCount: Int = 0,
+    val cdxResults: List<CdxLookupResult> = emptyList(),
+    val cdxFilter: CdxResultFilter = CdxResultFilter.ALL,
+    val serverIsLoading: Boolean = false,
+    val serverOverview: ServerLiveOverview? = null,
+    val serverSyncedCount: Int = 0,
+    val manualJobIdInput: String = "",
+    val manualJobLoading: Boolean = false,
+    val manualJobResult: ServerTaskSnapshot? = null
+) {
+    val cdxArchivedCount: Int get() = cdxResults.count { it is CdxLookupResult.Archived }
+    val cdxNotArchivedCount: Int get() = cdxResults.count { it is CdxLookupResult.NotArchived }
+    val cdxErrorCount: Int get() = cdxResults.count { it is CdxLookupResult.Error }
+
+    val filteredCdxResults: List<CdxLookupResult>
+        get() = when (cdxFilter) {
+            CdxResultFilter.ALL -> cdxResults
+            CdxResultFilter.ARCHIVED -> cdxResults.filterIsInstance<CdxLookupResult.Archived>()
+            CdxResultFilter.NOT_ARCHIVED -> cdxResults.filterIsInstance<CdxLookupResult.NotArchived>()
+        }
+}
+
 data class MainUiState(
     val activeTab: AppTab = AppTab.ARCHIVE,
     val allItems: List<ArchiveItemEntity> = emptyList(),
@@ -72,6 +118,7 @@ data class MainUiState(
     val credentials: S3Credentials = S3Credentials(),
     val settings: BatchSettings = BatchSettings(),
     val workStatus: BatchWorkStatus = BatchWorkStatus(),
+    val tools: ToolsUiState = ToolsUiState(),
     val showCredentialsSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showExportSheet: Boolean = false,
@@ -116,6 +163,7 @@ class MainViewModel(
     private val credentialsStore: CredentialsStore,
     private val settingsStore: SettingsStore,
     private val apiClient: Spn2ApiClient,
+    private val cdxApiClient: CdxApiClient,
     private val workCoordinator: BatchWorkCoordinator
 ) : ViewModel() {
 
@@ -124,21 +172,36 @@ class MainViewModel(
             showCredentialsSheet = !credentialsStore.current().isConfigured
         )
     )
+    private val toolsState = MutableStateFlow(ToolsUiState())
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
+    private var cdxCheckJob: Job? = null
     private var wasRunningPreviously = false
     private var cancelledByUser = false
     private var lastReportedWorkerError: String? = null
 
-    val uiState: StateFlow<MainUiState> = combine(
+    private val coreFlow = combine(
         repository.allItems,
         credentialsStore.credentials,
         settingsStore.settings,
         workCoordinator.workStatus,
         localState
     ) { items, credentials, settings, workStatus, editor ->
+        CoreSnapshot(items, credentials, settings, workStatus, editor)
+    }
+
+    val uiState: StateFlow<MainUiState> = combine(
+        coreFlow,
+        toolsState
+    ) { core, tools ->
+        val items = core.items
+        val credentials = core.credentials
+        val settings = core.settings
+        val workStatus = core.workStatus
+        val editor = core.editor
+
         val chronological = items.sortedWith(compareBy<ArchiveItemEntity> { it.createdAt }.thenBy { it.id })
         val positionMap = HashMap<Long, Int>(chronological.size)
         chronological.forEachIndexed { idx, entity ->
@@ -239,6 +302,7 @@ class MainViewModel(
             credentials = credentials,
             settings = settings,
             workStatus = workStatus,
+            tools = tools,
             showCredentialsSheet = editor.showCredentialsSheet,
             showSettingsSheet = editor.showSettingsSheet,
             showExportSheet = editor.showExportSheet,
@@ -255,6 +319,14 @@ class MainViewModel(
         )
     )
 
+    private data class CoreSnapshot(
+        val items: List<ArchiveItemEntity>,
+        val credentials: S3Credentials,
+        val settings: BatchSettings,
+        val workStatus: BatchWorkStatus,
+        val editor: LocalEditorState
+    )
+
     init {
         reconcileStartupState()
         observeWorkerCompletion()
@@ -262,6 +334,7 @@ class MainViewModel(
 
     /**
      * Prevents stale/orphaned state after process kill, reinstall, or unexpected OS termination.
+     * Also auto-ensures pending unpaused work stays scheduled if the OS ever dropped it.
      */
     private fun reconcileStartupState() {
         viewModelScope.launch {
@@ -286,7 +359,7 @@ class MainViewModel(
                     if (!err.isNullOrBlank() && err != lastReportedWorkerError) {
                         lastReportedWorkerError = err
                         _events.emit(UiEvent.Snackbar(err))
-                    } else if (!cancelledByUser && !settingsStore.current().isPaused) {
+                    } else if (!status.isEnqueued && !cancelledByUser && !settingsStore.current().isPaused) {
                         val queuedLeft = repository.countByStatus(ArchiveStatus.QUEUED)
                         val archived = repository.countByStatus(ArchiveStatus.ARCHIVED)
                         if (queuedLeft == 0 && archived > 0) {
@@ -318,7 +391,278 @@ class MainViewModel(
                 selectedHistoryIds = if (tab != AppTab.HISTORY) emptySet() else it.selectedHistoryIds
             )
         }
+        if (tab == AppTab.TOOLS &&
+            toolsState.value.subTab == ToolsSubTab.SERVER_STATUS &&
+            toolsState.value.serverOverview == null &&
+            !toolsState.value.serverIsLoading &&
+            credentialsStore.current().isConfigured
+        ) {
+            refreshLiveServerOverview()
+        }
     }
+
+    // ------------------------------------------------------------------
+    // Tools: Official CDX Lookup & Live SPN2 Server Monitor
+    // ------------------------------------------------------------------
+
+    fun selectToolsSubTab(subTab: ToolsSubTab) {
+        toolsState.update { it.copy(subTab = subTab) }
+        if (subTab == ToolsSubTab.SERVER_STATUS &&
+            toolsState.value.serverOverview == null &&
+            !toolsState.value.serverIsLoading &&
+            credentialsStore.current().isConfigured
+        ) {
+            refreshLiveServerOverview()
+        }
+    }
+
+    fun onCdxInputChanged(text: String) {
+        val urls = UrlParser.extractUrls(text, stripTrackingParams = false)
+        toolsState.update {
+            it.copy(
+                cdxInputText = text,
+                cdxDetectedUrls = urls
+            )
+        }
+    }
+
+    fun importCdxFileText(content: String) {
+        val urls = UrlParser.extractUrls(content, stripTrackingParams = false)
+        if (urls.isEmpty()) {
+            notifyMessage("No valid http:// or https:// URLs found in file.")
+            return
+        }
+        toolsState.update {
+            it.copy(
+                cdxInputText = urls.joinToString("\n"),
+                cdxDetectedUrls = urls
+            )
+        }
+        notifyMessage("Loaded ${urls.size} URL${if (urls.size == 1) "" else "s"} into CDX checker", isSuccess = true)
+    }
+
+    fun loadQueueIntoCdx() {
+        val pendingUrls = uiState.value.activeQueueItems.map { it.originalUrl }
+        if (pendingUrls.isEmpty()) {
+            notifyMessage("Queue is empty — paste links or import a .txt file.")
+            return
+        }
+        toolsState.update {
+            it.copy(
+                cdxInputText = pendingUrls.joinToString("\n"),
+                cdxDetectedUrls = pendingUrls
+            )
+        }
+        notifyMessage("Loaded ${pendingUrls.size} queued URL${if (pendingUrls.size == 1) "" else "s"} into CDX checker")
+    }
+
+    fun runCdxCheck() {
+        val urls = toolsState.value.cdxDetectedUrls
+        if (urls.isEmpty()) {
+            notifyMessage("Paste one or more valid URLs to check on Wayback CDX.")
+            return
+        }
+        cdxCheckJob?.cancel()
+        toolsState.update {
+            it.copy(
+                cdxIsChecking = true,
+                cdxCheckedCount = 0,
+                cdxTotalCount = urls.size,
+                cdxResults = emptyList(),
+                cdxFilter = CdxResultFilter.ALL
+            )
+        }
+
+        cdxCheckJob = viewModelScope.launch {
+            try {
+                val resultsLock = Any()
+                val collected = ArrayList<CdxLookupResult>(urls.size)
+                val finalResults = cdxApiClient.lookupBatch(
+                    urls = urls,
+                    maxConcurrency = 4
+                ) { completed, total, latest ->
+                    val snapshot = synchronized(resultsLock) {
+                        collected.add(latest)
+                        collected.toList()
+                    }
+                    toolsState.update {
+                        it.copy(
+                            cdxCheckedCount = completed,
+                            cdxTotalCount = total,
+                            cdxResults = snapshot
+                        )
+                    }
+                }
+                toolsState.update {
+                    it.copy(
+                        cdxIsChecking = false,
+                        cdxCheckedCount = finalResults.size,
+                        cdxTotalCount = urls.size,
+                        cdxResults = finalResults
+                    )
+                }
+                val archived = finalResults.count { it is CdxLookupResult.Archived }
+                val notArchived = finalResults.count { it is CdxLookupResult.NotArchived }
+                _events.emit(
+                    UiEvent.Snackbar(
+                        message = "CDX check done · $archived archived, $notArchived not archived",
+                        isSuccess = true
+                    )
+                )
+            } catch (_: CancellationException) {
+                toolsState.update { it.copy(cdxIsChecking = false) }
+            } catch (e: Exception) {
+                toolsState.update { it.copy(cdxIsChecking = false) }
+                _events.emit(UiEvent.Snackbar(e.localizedMessage ?: "CDX lookup failed"))
+            }
+        }
+    }
+
+    fun cancelCdxCheck() {
+        cdxCheckJob?.cancel()
+        toolsState.update { it.copy(cdxIsChecking = false) }
+        notifyMessage("CDX check stopped")
+    }
+
+    fun onCdxFilterSelected(filter: CdxResultFilter) {
+        toolsState.update { it.copy(cdxFilter = filter) }
+    }
+
+    fun clearCdxResults() {
+        cdxCheckJob?.cancel()
+        toolsState.update {
+            it.copy(
+                cdxIsChecking = false,
+                cdxCheckedCount = 0,
+                cdxTotalCount = 0,
+                cdxResults = emptyList(),
+                cdxFilter = CdxResultFilter.ALL
+            )
+        }
+    }
+
+    fun queueUnarchivedFromCdx() {
+        val unarchivedUrls = toolsState.value.cdxResults
+            .filterIsInstance<CdxLookupResult.NotArchived>()
+            .map { it.queryUrl }
+
+        if (unarchivedUrls.isEmpty()) {
+            notifyMessage("No unarchived URLs to add.")
+            return
+        }
+
+        viewModelScope.launch {
+            val result = repository.enqueueUrls(unarchivedUrls)
+            val msg = when {
+                result.addedCount > 0 && result.duplicateCount > 0 ->
+                    "Queued ${result.addedCount} unarchived URLs (${result.duplicateCount} already saved)"
+                result.addedCount > 0 ->
+                    "Queued ${result.addedCount} unarchived URL${if (result.addedCount == 1) "" else "s"}"
+                else ->
+                    "All ${result.duplicateCount} unarchived URLs are already in your queue"
+            }
+            localState.update { it.copy(activeTab = AppTab.ARCHIVE) }
+            _events.emit(UiEvent.Snackbar(msg, isSuccess = result.addedCount > 0))
+        }
+    }
+
+    fun refreshLiveServerOverview() {
+        val creds = credentialsStore.current()
+        if (!creds.isConfigured) {
+            openCredentialsSheet()
+            notifyMessage("Configure your Archive.org S3 keys to query live SPN2 server tasks.")
+            return
+        }
+
+        viewModelScope.launch {
+            toolsState.update { it.copy(serverIsLoading = true) }
+            val recentItems = repository.getRecentItemsWithJobId(limit = 30)
+            val jobMap = LinkedHashMap<String, String>(recentItems.size)
+            recentItems.forEach { entity ->
+                val jid = entity.jobId?.takeIf { it.isNotBlank() }
+                if (jid != null) {
+                    jobMap[jid] = entity.originalUrl
+                }
+            }
+
+            val overview = apiClient.fetchLiveServerOverview(
+                recentJobIdsToUrl = jobMap,
+                credentials = creds
+            )
+
+            // Auto-sync any server-completed snapshots directly into local History
+            var syncedTotal = 0
+            overview.recentTasks
+                .filter { it.status == "success" && !it.snapshotUrl.isNullOrBlank() }
+                .forEach { task ->
+                    syncedTotal += repository.syncCompletedServerJob(
+                        jobId = task.jobId,
+                        snapshotUrl = task.snapshotUrl.orEmpty(),
+                        timestamp = task.timestamp.orEmpty()
+                    )
+                }
+
+            toolsState.update {
+                it.copy(
+                    serverIsLoading = false,
+                    serverOverview = overview,
+                    serverSyncedCount = syncedTotal
+                )
+            }
+
+            if (syncedTotal > 0) {
+                _events.emit(
+                    UiEvent.Snackbar(
+                        message = "Synced $syncedTotal completed server snapshot${if (syncedTotal == 1) "" else "s"} into History",
+                        isSuccess = true
+                    )
+                )
+            }
+        }
+    }
+
+    fun onManualJobIdChanged(jobId: String) {
+        toolsState.update { it.copy(manualJobIdInput = jobId) }
+    }
+
+    fun lookupManualServerJob() {
+        val jobId = toolsState.value.manualJobIdInput.trim()
+        if (jobId.isEmpty()) {
+            notifyMessage("Enter an SPN2 job ID (e.g., spn2-...).")
+            return
+        }
+        val creds = credentialsStore.current()
+        if (!creds.isConfigured) {
+            openCredentialsSheet()
+            notifyMessage("Set your S3 keys first to inspect SPN2 job IDs.")
+            return
+        }
+
+        viewModelScope.launch {
+            toolsState.update { it.copy(manualJobLoading = true) }
+            val snapshot = apiClient.lookupSingleServerJob(jobId, creds)
+            if (snapshot != null && snapshot.status == "success" && !snapshot.snapshotUrl.isNullOrBlank()) {
+                repository.syncCompletedServerJob(
+                    jobId = snapshot.jobId,
+                    snapshotUrl = snapshot.snapshotUrl,
+                    timestamp = snapshot.timestamp.orEmpty()
+                )
+            }
+            toolsState.update {
+                it.copy(
+                    manualJobLoading = false,
+                    manualJobResult = snapshot
+                )
+            }
+            if (snapshot == null) {
+                notifyMessage("No server status returned for job ID $jobId.")
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // History Filters, Search & Multi-Select Bulk Deletion
+    // ------------------------------------------------------------------
 
     fun openHistoryWithFilter(filter: HistoryFilter) {
         localState.update {
@@ -338,10 +682,6 @@ class MainViewModel(
     fun onHistorySearchChanged(query: String) {
         localState.update { it.copy(historySearchQuery = query) }
     }
-
-    // ------------------------------------------------------------------
-    // Multi-Select & Selective Bulk History Deletion
-    // ------------------------------------------------------------------
 
     fun enterHistorySelectionMode(initialItemId: Long? = null) {
         localState.update { state ->
@@ -398,7 +738,6 @@ class MainViewModel(
             .mapTo(HashSet()) { it.id }
 
         if (olderIds.isEmpty()) {
-            // If fewer than 20 finished items, select all finished items so user can review & delete cleanly
             val allFinishedIds = finishedNewestFirst.mapTo(HashSet()) { it.id }
             if (allFinishedIds.isEmpty()) {
                 notifyMessage("No finished older entries to select.")
@@ -821,6 +1160,12 @@ class MainViewModel(
         }
     }
 
+    fun setSkipRecentlyArchived(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setSkipRecentlyArchived(enabled)
+        }
+    }
+
     fun setStripTrackingParams(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.setStripTrackingParams(enabled)
@@ -860,6 +1205,7 @@ class MainViewModel(
                 credentialsStore = container.credentialsStore,
                 settingsStore = container.settingsStore,
                 apiClient = container.spn2ApiClient,
+                cdxApiClient = container.cdxApiClient,
                 workCoordinator = container.batchWorkCoordinator
             ) as T
         }

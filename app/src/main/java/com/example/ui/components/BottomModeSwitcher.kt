@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.AppTab
@@ -108,6 +110,21 @@ fun BottomModeSwitcher(
                         .weight(1f)
                         .testTag("tab_history_button")
                 )
+
+                ModePillButton(
+                    icon = Icons.Rounded.TravelExplore,
+                    label = stringResource(R.string.tab_tools),
+                    badgeCount = 0,
+                    showLivePulse = false,
+                    selected = activeTab == AppTab.TOOLS,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(AppTab.TOOLS)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tab_tools_button")
+                )
             }
         }
     }
@@ -156,7 +173,7 @@ private fun ModePillButton(
         border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)) else null
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -164,36 +181,38 @@ private fun ModePillButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(7.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (showLivePulse) {
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .alpha(pulseAlpha)
                         .clip(CircleShape)
                         .background(ext.cyanAccent)
                 )
             }
             if (badgeCount > 0) {
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Surface(
                     shape = CircleShape,
                     color = if (selected) ext.cyanAccent.copy(alpha = 0.2f) else ext.surfaceElevated
                 ) {
                     Text(
-                        text = badgeCount.toString(),
+                        text = if (badgeCount > 999) "999+" else badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }

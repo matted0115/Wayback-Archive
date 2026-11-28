@@ -81,7 +81,10 @@ fun ThumbControlDock(
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
     val detectedCount = uiState.detectedInputUrls.size
-    val showStatusStrip = detectedCount > 0 || uiState.settings.stripTrackingParams || uiState.settings.captureOutlinks
+    val showStatusStrip = detectedCount > 0 ||
+        uiState.settings.stripTrackingParams ||
+        uiState.settings.captureOutlinks ||
+        uiState.settings.skipRecentlyArchived
 
     Surface(
         modifier = modifier
@@ -136,6 +139,17 @@ fun ThumbControlDock(
                                     onOpenSettings()
                                 },
                                 testTag = "tracking_cleaner_active_pill"
+                            )
+                        }
+                        if (uiState.settings.skipRecentlyArchived) {
+                            OptionActiveBadge(
+                                icon = Icons.Rounded.Tune,
+                                text = "Skip 24h",
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenSettings()
+                                },
+                                testTag = "skip_recent_active_pill"
                             )
                         }
                     }
@@ -311,7 +325,11 @@ fun ThumbControlDock(
                         .testTag("import_file_button")
                 )
 
-                val effectiveLanes = if (uiState.settings.captureOutlinks) 1 else uiState.settings.maxConcurrency
+                val effectiveLanes = if (uiState.settings.captureOutlinks) {
+                    minOf(uiState.settings.maxConcurrency, 2)
+                } else {
+                    uiState.settings.maxConcurrency
+                }
                 DockActionChip(
                     icon = Icons.Rounded.Tune,
                     label = "${uiState.settings.cooldownSeconds}s · ${effectiveLanes}x",

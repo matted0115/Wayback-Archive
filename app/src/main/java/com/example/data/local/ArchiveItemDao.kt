@@ -82,6 +82,16 @@ interface ArchiveItemDao {
 
     @Query(
         """
+        SELECT * FROM archive_items
+        WHERE jobId IS NOT NULL AND jobId != ''
+        ORDER BY updatedAt DESC, id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getRecentItemsWithJobId(limit: Int = 30): List<ArchiveItemEntity>
+
+    @Query(
+        """
         UPDATE archive_items
         SET status = :status,
             snapshotUrl = :snapshotUrl,
@@ -98,6 +108,26 @@ interface ArchiveItemDao {
         status: ArchiveStatus = ArchiveStatus.ARCHIVED,
         updatedAt: Long = System.currentTimeMillis()
     )
+
+    @Query(
+        """
+        UPDATE archive_items
+        SET status = :archived,
+            snapshotUrl = :snapshotUrl,
+            timestamp = :timestamp,
+            errorMessage = NULL,
+            updatedAt = :updatedAt
+        WHERE jobId = :jobId
+          AND status != :archived
+        """
+    )
+    suspend fun markArchivedByJobId(
+        jobId: String,
+        snapshotUrl: String,
+        timestamp: String,
+        archived: ArchiveStatus = ArchiveStatus.ARCHIVED,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
 
     @Query(
         """

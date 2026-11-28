@@ -1,0 +1,1297 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.ListAlt
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.network.CdxLookupResult
+import com.example.data.network.ServerLiveOverview
+import com.example.data.network.ServerTaskSnapshot
+import com.example.ui.CdxResultFilter
+import com.example.ui.MainUiState
+import com.example.ui.ToolsSubTab
+import com.example.ui.ToolsUiState
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.WaybackTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ToolsView(
+    uiState: MainUiState,
+    onSelectSubTab: (ToolsSubTab) -> Unit,
+    onCdxInputChanged: (String) -> Unit,
+    onPasteCdxClipboard: () -> Unit,
+    onImportCdxFile: () -> Unit,
+    onLoadQueueIntoCdx: () -> Unit,
+    onRunCdxCheck: () -> Unit,
+    onCancelCdxCheck: () -> Unit,
+    onCdxFilterSelected: (CdxResultFilter) -> Unit,
+    onQueueUnarchivedFromCdx: () -> Unit,
+    onClearCdxResults: () -> Unit,
+    onRefreshLiveServer: () -> Unit,
+    onManualJobIdChanged: (String) -> Unit,
+    onLookupManualJob: () -> Unit,
+    onOpenCredentials: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    val tools = uiState.tools
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        // Sub-mode switcher: CDX Lookup | SPN2 Server
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 10.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = ext.surfaceObsidian,
+            border = BorderStroke(1.dp, ext.hairlineBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ToolsSubTabPill(
+                    icon = Icons.Rounded.TravelExplore,
+                    label = ToolsSubTab.CDX_CHECKER.label,
+                    selected = tools.subTab == ToolsSubTab.CDX_CHECKER,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectSubTab(ToolsSubTab.CDX_CHECKER)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tools_subtab_cdx")
+                )
+                ToolsSubTabPill(
+                    icon = Icons.Rounded.Dns,
+                    label = ToolsSubTab.SERVER_STATUS.label,
+                    selected = tools.subTab == ToolsSubTab.SERVER_STATUS,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectSubTab(ToolsSubTab.SERVER_STATUS)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tools_subtab_server")
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = tools.subTab,
+            transitionSpec = {
+                fadeIn(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) togetherWith fadeOut()
+            },
+            label = "tools_subtab_content",
+            modifier = Modifier.weight(1f)
+        ) { subTab ->
+            when (subTab) {
+                ToolsSubTab.CDX_CHECKER -> CdxCheckerPanel(
+                    tools = tools,
+                    hasQueuedItems = uiState.activeQueueItems.isNotEmpty(),
+                    onInputChanged = onCdxInputChanged,
+                    onPasteClipboard = onPasteCdxClipboard,
+                    onImportFile = onImportCdxFile,
+                    onLoadQueue = onLoadQueueIntoCdx,
+                    onRunCheck = onRunCdxCheck,
+                    onCancelCheck = onCancelCdxCheck,
+                    onFilterSelected = onCdxFilterSelected,
+                    onQueueUnarchived = onQueueUnarchivedFromCdx,
+                    onClearResults = onClearCdxResults,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+
+                ToolsSubTab.SERVER_STATUS -> Spn2ServerPanel(
+                    tools = tools,
+                    isConfigured = uiState.credentials.isConfigured,
+                    onRefresh = onRefreshLiveServer,
+                    onManualJobIdChanged = onManualJobIdChanged,
+                    onLookupManualJob = onLookupManualJob,
+                    onOpenCredentials = onOpenCredentials,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolsSubTabPill(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val bg by animateColorAsState(
+        targetValue = if (selected) ext.cyanContainer else Color.Transparent,
+        label = "subtab_bg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "subtab_fg"
+    )
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)) else null
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CdxCheckerPanel(
+    tools: ToolsUiState,
+    hasQueuedItems: Boolean,
+    onInputChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onImportFile: () -> Unit,
+    onLoadQueue: () -> Unit,
+    onRunCheck: () -> Unit,
+    onCancelCheck: () -> Unit,
+    onFilterSelected: (CdxResultFilter) -> Unit,
+    onQueueUnarchived: () -> Unit,
+    onClearResults: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("cdx_checker_list"),
+        contentPadding = PaddingValues(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "cdx_input_card") {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceObsidian,
+                border = BorderStroke(1.dp, ext.hairlineBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Wayback CDX Availability Check",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Check if URLs are already archived before spending SPN2 quota.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (tools.cdxDetectedUrls.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ext.cyanContainer,
+                                border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = "${tools.cdxDetectedUrls.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.cyanAccent,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = tools.cdxInputText,
+                        onValueChange = onInputChanged,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 68.dp, max = 120.dp)
+                            .testTag("cdx_url_input"),
+                        placeholder = {
+                            Text(
+                                text = "Paste URLs (one per line or comma-separated)…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ext.textMuted
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                            focusedBorderColor = ext.cyanAccent,
+                            unfocusedBorderColor = ext.hairlineBorderStrong,
+                            cursorColor = ext.cyanAccent
+                        ),
+                        trailingIcon = {
+                            if (tools.cdxInputText.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onInputChanged("") },
+                                    modifier = Modifier.testTag("cdx_clear_input_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear CDX input",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = onPasteClipboard,
+                                    modifier = Modifier.testTag("cdx_paste_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentPaste,
+                                        contentDescription = "Paste URLs",
+                                        tint = ext.cyanAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SmallToolChip(
+                            icon = Icons.Rounded.FileUpload,
+                            label = "Import .txt",
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onImportFile()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cdx_import_txt_button")
+                        )
+                        SmallToolChip(
+                            icon = Icons.Rounded.ListAlt,
+                            label = "Load Queue",
+                            enabled = hasQueuedItems,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onLoadQueue()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cdx_load_queue_button")
+                        )
+                    }
+
+                    if (tools.cdxIsChecking) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Checking CDX index… ${tools.cdxCheckedCount} / ${tools.cdxTotalCount}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.cyanAccent
+                                )
+                                val pct = if (tools.cdxTotalCount > 0) {
+                                    (tools.cdxCheckedCount * 100 / tools.cdxTotalCount).coerceIn(0, 100)
+                                } else {
+                                    0
+                                }
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ext.cyanAccent
+                                )
+                            }
+
+                            val progress = if (tools.cdxTotalCount > 0) {
+                                (tools.cdxCheckedCount.toFloat() / tools.cdxTotalCount.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(ext.surfaceElevated)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progress)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(ext.cyanAccent, ext.emeraldAccent)
+                                            )
+                                        )
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onCancelCheck()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("cdx_stop_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.coralError)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Stop Check",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRunCheck()
+                            },
+                            enabled = tools.cdxDetectedUrls.isNotEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("cdx_run_check_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.cyanAccent,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = ext.surfaceElevated,
+                                disabledContentColor = ext.textMuted
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (tools.cdxDetectedUrls.isNotEmpty()) {
+                                    "Check ${tools.cdxDetectedUrls.size} URL${if (tools.cdxDetectedUrls.size == 1) "" else "s"} on CDX"
+                                } else {
+                                    "Check Wayback CDX"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Summary + Queue Unarchived CTA + Filter bar
+        if (tools.cdxResults.isNotEmpty()) {
+            item(key = "cdx_summary") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricTile(
+                            label = "Archived",
+                            value = tools.cdxArchivedCount.toString(),
+                            accent = ext.emeraldAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricTile(
+                            label = "Not Archived",
+                            value = tools.cdxNotArchivedCount.toString(),
+                            accent = ext.amberAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricTile(
+                            label = "Errors",
+                            value = tools.cdxErrorCount.toString(),
+                            accent = if (tools.cdxErrorCount > 0) ext.coralError else ext.textMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = tools.cdxNotArchivedCount > 0 && !tools.cdxIsChecking,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onQueueUnarchived()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("cdx_queue_unarchived_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.emeraldAccent,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Queue ${tools.cdxNotArchivedCount} Unarchived URL${if (tools.cdxNotArchivedCount == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CdxResultFilter.entries.forEach { filter ->
+                            val selected = tools.cdxFilter == filter
+                            Surface(
+                                onClick = { onFilterSelected(filter) },
+                                shape = CircleShape,
+                                color = if (selected) ext.cyanContainer else ext.surfaceObsidian,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) ext.cyanAccent.copy(alpha = 0.5f) else ext.hairlineBorder
+                                ),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        Surface(
+                            onClick = onClearResults,
+                            shape = CircleShape,
+                            color = ext.surfaceObsidian,
+                            border = BorderStroke(1.dp, ext.hairlineBorder),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("cdx_clear_results_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Clear CDX results",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(
+                items = tools.filteredCdxResults,
+                key = { "${it::class.simpleName}_${it.queryUrl}" }
+            ) { result ->
+                CdxResultCard(
+                    result = result,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CdxResultCard(
+    result: CdxLookupResult,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val (accent, badgeLabel, icon) = when (result) {
+        is CdxLookupResult.Archived -> Triple(ext.emeraldAccent, "Archived", Icons.Rounded.CheckCircle)
+        is CdxLookupResult.NotArchived -> Triple(ext.amberAccent, "Not Archived", Icons.Rounded.HelpOutline)
+        is CdxLookupResult.Error -> Triple(ext.coralError, "Error", Icons.Rounded.ErrorOutline)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ext.surfaceObsidian,
+        border = BorderStroke(1.dp, ext.hairlineBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+
+                if (result is CdxLookupResult.Archived) {
+                    Text(
+                        text = "HTTP ${result.httpStatusCode}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = ext.textMuted
+                    )
+                }
+            }
+
+            Text(
+                text = result.queryUrl,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = JetBrainsMonoFamily,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            when (result) {
+                is CdxLookupResult.Archived -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Latest · ${result.formattedDate}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.emeraldAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { onCopyUrl(result.snapshotUrl) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy snapshot URL",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onOpenUrl(result.snapshotUrl) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "Open Wayback snapshot",
+                                    tint = ext.cyanAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is CdxLookupResult.NotArchived -> {
+                    Text(
+                        text = "No snapshot found in Wayback Machine CDX index.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                is CdxLookupResult.Error -> {
+                    Text(
+                        text = result.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.coralError
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Spn2ServerPanel(
+    tools: ToolsUiState,
+    isConfigured: Boolean,
+    onRefresh: () -> Unit,
+    onManualJobIdChanged: (String) -> Unit,
+    onLookupManualJob: () -> Unit,
+    onOpenCredentials: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    val overview: ServerLiveOverview? = tools.serverOverview
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("spn2_server_list"),
+        contentPadding = PaddingValues(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "server_header_card") {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceObsidian,
+                border = BorderStroke(1.dp, ext.hairlineBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Live SPN2 Server Monitor",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val updatedText = overview?.let {
+                                "Updated ${formatTimeHms(it.refreshedAtMs)}"
+                            } ?: "Query live slots, quota & pending tasks via your S3 keys"
+                            Text(
+                                text = updatedText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (isConfigured) onRefresh() else onOpenCredentials()
+                            },
+                            enabled = !tools.serverIsLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.cyanAccent,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("server_refresh_button")
+                        ) {
+                            if (tools.serverIsLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isConfigured) "Refresh" else "Set Keys",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (!overview?.errorMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ext.coralErrorContainer,
+                            border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = overview?.errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.coralError,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    val slots = overview?.userSlots
+                    val sys = overview?.systemStatus
+                    if (slots != null || sys != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MetricTile(
+                                label = "Processing",
+                                value = slots?.processing?.toString() ?: "—",
+                                accent = ext.cyanAccent,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MetricTile(
+                                label = "Free Slots",
+                                value = slots?.available?.toString() ?: "—",
+                                accent = ext.emeraldAccent,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MetricTile(
+                                label = "Cluster",
+                                value = sys?.let { if (it.isHealthy) "Online" else "Busy" } ?: "—",
+                                accent = if (sys?.isHealthy == true) ext.emeraldAccent else ext.amberAccent,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (slots?.dailyCaptures != null && slots.dailyCapturesLimit != null && slots.dailyCapturesLimit > 0) {
+                            val used = slots.dailyCaptures
+                            val limit = slots.dailyCapturesLimit
+                            val frac = (used.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Daily SPN2 Quota",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "$used / $limit used",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        color = ext.cyanAccent
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .background(ext.surfaceElevated)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(ext.cyanAccent)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (tools.serverSyncedCount > 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = ext.emeraldAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Synced ${tools.serverSyncedCount} completed server snapshot${if (tools.serverSyncedCount == 1) "" else "s"} to History",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.emeraldAccent
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Manual SPN2 Job ID Lookup Card
+        item(key = "manual_job_lookup") {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ext.surfaceObsidian,
+                border = BorderStroke(1.dp, ext.hairlineBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Inspect Specific SPN2 Job ID",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = tools.manualJobIdInput,
+                            onValueChange = onManualJobIdChanged,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manual_job_id_input"),
+                            placeholder = {
+                                Text(
+                                    text = "spn2-xxxxxxxx…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ext.textMuted
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.background,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedBorderColor = ext.cyanAccent,
+                                unfocusedBorderColor = ext.hairlineBorderStrong,
+                                cursorColor = ext.cyanAccent
+                            )
+                        )
+                        Button(
+                            onClick = onLookupManualJob,
+                            enabled = !tools.manualJobLoading && tools.manualJobIdInput.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("manual_job_lookup_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.surfaceElevated,
+                                contentColor = ext.cyanAccent
+                            )
+                        ) {
+                            if (tools.manualJobLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ext.cyanAccent
+                                )
+                            } else {
+                                Text(
+                                    text = "Check",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+
+                    val manualResult = tools.manualJobResult
+                    if (manualResult != null) {
+                        ServerTaskCard(
+                            task = manualResult,
+                            onCopyUrl = onCopyUrl,
+                            onOpenUrl = onOpenUrl
+                        )
+                    }
+                }
+            }
+        }
+
+        // Pending & Recent Server Tasks section
+        val tasks = overview?.recentTasks.orEmpty()
+        if (tasks.isNotEmpty()) {
+            item(key = "recent_tasks_header") {
+                Text(
+                    text = "Recent & Pending Server Tasks (${tasks.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+
+            items(
+                items = tasks,
+                key = { it.jobId }
+            ) { task ->
+                ServerTaskCard(
+                    task = task,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+            }
+        } else if (overview != null && !tools.serverIsLoading) {
+            item(key = "no_recent_tasks") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ext.surfaceObsidian,
+                    border = BorderStroke(1.dp, ext.hairlineBorder)
+                ) {
+                    Text(
+                        text = "No recent SPN2 job IDs found locally yet. Once you run a batch, live server progress and pending captures appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerTaskCard(
+    task: ServerTaskSnapshot,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val (accent, badge) = when (task.status) {
+        "success" -> ext.emeraldAccent to "Completed on Server"
+        "error" -> ext.coralError to "Server Error"
+        else -> ext.cyanAccent to "Pending on Server"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ext.surfaceObsidian,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (task.status == "pending") ext.cyanAccent.copy(alpha = 0.4f) else ext.hairlineBorder
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent
+                )
+                Text(
+                    text = task.jobId.take(22),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = ext.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (task.originalUrl.isNotBlank()) {
+                Text(
+                    text = task.originalUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val detail = when {
+                    task.status == "error" && !task.errorDetail.isNullOrBlank() -> task.errorDetail
+                    task.status == "pending" -> {
+                        val res = task.embedsCount + task.outlinksCount
+                        if (res > 0) "Capturing · $res resources fetched" else "Queued / crawling on Archive.org"
+                    }
+                    task.durationSec != null -> "Finished in ${String.format(Locale.US, "%.1fs", task.durationSec)}"
+                    else -> "Snapshot ready"
+                }
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (task.status == "error") ext.coralError else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val snapUrl = task.snapshotUrl
+                if (!snapUrl.isNullOrBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { onCopyUrl(snapUrl) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy snapshot URL",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onOpenUrl(snapUrl) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open snapshot URL",
+                                tint = ext.cyanAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = ext.surfaceElevated,
+        border = BorderStroke(1.dp, ext.hairlineBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmallToolChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(42.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = ext.surfaceElevated,
+        border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface else ext.textMuted,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.textMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private fun formatTimeHms(epochMs: Long): String {
+    return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(epochMs))
+}

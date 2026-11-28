@@ -5,16 +5,17 @@ data class BatchSettings(
     val maxConcurrency: Int = DEFAULT_CONCURRENCY,
     val captureOutlinks: Boolean = false,
     val skipFirstArchive: Boolean = false,
+    val skipRecentlyArchived: Boolean = false,
     val stripTrackingParams: Boolean = false,
     val isPaused: Boolean = false
 ) {
     companion object {
-        const val MIN_COOLDOWN_SECONDS = 4
+        const val MIN_COOLDOWN_SECONDS = 1
         const val MAX_COOLDOWN_SECONDS = 60
-        const val DEFAULT_COOLDOWN_SECONDS = 8
+        const val DEFAULT_COOLDOWN_SECONDS = 2
 
         const val MIN_CONCURRENCY = 1
-        const val MAX_CONCURRENCY = 3
-        const val DEFAULT_CONCURRENCY = 2
+        const val MAX_CONCURRENCY = 10
+        const val DEFAULT_CONCURRENCY = 5
     }
 }

@@ -75,6 +75,7 @@ import com.example.ui.components.HistoryView
 import com.example.ui.components.ItemDetailBottomSheet
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ThumbControlDock
+import com.example.ui.components.ToolsView
 import com.example.ui.components.TopHeaderBar
 import com.example.ui.theme.WaybackTheme
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +100,11 @@ fun WaybackBatchScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val ext = WaybackTheme.extendedColors
 
-    BackHandler(enabled = uiState.isHistorySelectionMode || uiState.activeTab == AppTab.HISTORY) {
+    BackHandler(
+        enabled = uiState.isHistorySelectionMode ||
+            uiState.activeTab == AppTab.HISTORY ||
+            uiState.activeTab == AppTab.TOOLS
+    ) {
         if (uiState.isHistorySelectionMode) {
             viewModel.exitHistorySelectionMode()
         } else {
@@ -159,6 +164,21 @@ fun WaybackBatchScreen(
         }
     }
 
+    val importCdxDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val content = readTextFromUri(context, uri)
+                if (content != null) {
+                    viewModel.importCdxFileText(content)
+                } else {
+                    viewModel.notifyMessage("Unable to read selected text file.")
+                }
+            }
+        }
+    }
+
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri: Uri? ->
@@ -198,6 +218,15 @@ fun WaybackBatchScreen(
         val pasted = readFromClipboard(context)
         if (!pasted.isNullOrBlank()) {
             viewModel.onInputTextChanged(pasted)
+        } else {
+            viewModel.notifyMessage("Clipboard is empty.")
+        }
+    }
+
+    val handlePasteCdxClipboard: () -> Unit = {
+        val pasted = readFromClipboard(context)
+        if (!pasted.isNullOrBlank()) {
+            viewModel.onCdxInputChanged(pasted)
         } else {
             viewModel.notifyMessage("Clipboard is empty.")
         }
@@ -323,6 +352,36 @@ fun WaybackBatchScreen(
                                 onOpenCleanSheet = viewModel::openHistoryCleanSheet
                             )
                         }
+
+                        AppTab.TOOLS -> {
+                            ToolsView(
+                                uiState = uiState,
+                                onSelectSubTab = viewModel::selectToolsSubTab,
+                                onCdxInputChanged = viewModel::onCdxInputChanged,
+                                onPasteCdxClipboard = handlePasteCdxClipboard,
+                                onImportCdxFile = {
+                                    importCdxDocumentLauncher.launch(
+                                        arrayOf(
+                                            "text/*",
+                                            "application/csv",
+                                            "application/octet-stream"
+                                        )
+                                    )
+                                },
+                                onLoadQueueIntoCdx = viewModel::loadQueueIntoCdx,
+                                onRunCdxCheck = viewModel::runCdxCheck,
+                                onCancelCdxCheck = viewModel::cancelCdxCheck,
+                                onCdxFilterSelected = viewModel::onCdxFilterSelected,
+                                onQueueUnarchivedFromCdx = viewModel::queueUnarchivedFromCdx,
+                                onClearCdxResults = viewModel::clearCdxResults,
+                                onRefreshLiveServer = viewModel::refreshLiveServerOverview,
+                                onManualJobIdChanged = viewModel::onManualJobIdChanged,
+                                onLookupManualJob = viewModel::lookupManualServerJob,
+                                onOpenCredentials = viewModel::openCredentialsSheet,
+                                onCopyUrl = handleCopyUrl,
+                                onOpenUrl = handleOpenUrl
+                            )
+                        }
                     }
                 }
             }
@@ -365,7 +424,8 @@ fun WaybackBatchScreen(
             onApplySpeedPreset = viewModel::applySpeedPreset,
             onStripTrackingParamsChanged = viewModel::setStripTrackingParams,
             onCaptureOutlinksChanged = viewModel::setCaptureOutlinks,
-            onSkipFirstArchiveChanged = viewModel::setSkipFirstArchive
+            onSkipFirstArchiveChanged = viewModel::setSkipFirstArchive,
+            onSkipRecentlyArchivedChanged = viewModel::setSkipRecentlyArchived
         )
     }
 

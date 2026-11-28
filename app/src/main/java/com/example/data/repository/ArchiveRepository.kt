@@ -73,6 +73,9 @@ class ArchiveRepository(
         )
     }
 
+    suspend fun getRecentItemsWithJobId(limit: Int = 30): List<ArchiveItemEntity> =
+        dao.getRecentItemsWithJobId(limit)
+
     suspend fun markArchived(id: Long, snapshotUrl: String, timestamp: String) {
         dao.markArchived(
             id = id,
@@ -80,6 +83,16 @@ class ArchiveRepository(
             timestamp = timestamp
         )
     }
+
+    suspend fun syncCompletedServerJob(
+        jobId: String,
+        snapshotUrl: String,
+        timestamp: String
+    ): Int = dao.markArchivedByJobId(
+        jobId = jobId,
+        snapshotUrl = snapshotUrl,
+        timestamp = timestamp
+    )
 
     suspend fun markFailed(id: Long, errorMessage: String) {
         dao.markFailed(

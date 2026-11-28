@@ -1,6 +1,7 @@
 package com.example.worker
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -11,6 +12,7 @@ import androidx.work.WorkManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.TimeUnit
 
 data class BatchWorkStatus(
     val isRunning: Boolean = false,
@@ -55,8 +57,8 @@ class BatchWorkCoordinator(context: Context) {
                 WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> BatchWorkStatus(
                     isRunning = false,
                     isEnqueued = true,
-                    phase = BatchArchiveWorker.PHASE_SUBMITTING,
-                    statusDetail = "Waiting for network…"
+                    phase = BatchArchiveWorker.PHASE_WAITING_NETWORK,
+                    statusDetail = "Offline · auto-resumes when connected"
                 )
 
                 WorkInfo.State.FAILED -> BatchWorkStatus(
@@ -99,8 +101,11 @@ class BatchWorkCoordinator(context: Context) {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
+        // Linear 10s backoff guarantees rapid automatic revival by Android's SystemJobService
+        // the moment internet returns—even when screen is off or the app was swiped away.
         val request = OneTimeWorkRequestBuilder<BatchArchiveWorker>()
             .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 10L, TimeUnit.SECONDS)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 

@@ -4,6 +4,8 @@
     <string name="header_subtitle">Internet Archive · SPN2</string>
     <string name="tab_archive">Archive</string>
     <string name="tab_history">History</string>
+    <string name="tab_tools">Tools</string>
+    <string name="tools_header_subtitle">CDX Lookup &amp; Live SPN2 Server</string>
     <string name="credentials_button_desc">Manage S3 API credentials</string>
     <string name="credentials_sheet_title">Archive.org S3 Keys</string>
     <string name="credentials_sheet_subtitle">Encrypted locally on-device via AES-256. Never hardcoded or shared outside web.archive.org.</string>
@@ -40,6 +42,8 @@
     <string name="capture_outlinks_desc">Also archive pages linked directly from the target URL</string>
     <string name="skip_first_archive_label">Skip First Archive Check</string>
     <string name="skip_first_archive_desc">Faster captures by skipping first-snapshot existence lookup</string>
+    <string name="skip_recent_label">Skip Recently Archived (24h)</string>
+    <string name="skip_recent_desc">Greatly accelerates large batches by skipping re-capture if Wayback already saved the URL within 24 hours</string>
     <string name="copy_snapshot_desc">Copy archived snapshot URL</string>
     <string name="open_snapshot_desc">Open archived snapshot in browser</string>
     <string name="delete_item_desc">Remove URL from history</string>

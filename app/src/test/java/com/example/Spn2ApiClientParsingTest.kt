@@ -175,4 +175,71 @@ class Spn2ApiClientParsingTest {
         val staleRejected = client.parseAvailabilityResponse(body, minTimestampUtcMs = snapMs + 60_000L)
         assertNull(staleRejected)
     }
+
+    @Test
+    fun parseBatchStatus_handlesMixedPendingSuccessAndErrorInSinglePayload() {
+        val body = """
+            [
+              {
+                "status": "pending",
+                "job_id": "spn2-job-1",
+                "counters": {"embeds": 12, "outlinks": 4}
+              },
+              {
+                "status": "success",
+                "job_id": "spn2-job-2",
+                "original_url": "https://example.org/article",
+                "timestamp": "20260412101112",
+                "duration_sec": 7.4
+              },
+              {
+                "status": "error",
+                "job_id": "spn2-job-3",
+                "status_ext": "error:blocked-site",
+                "message": "Excluded by robots"
+              }
+            ]
+        """.trimIndent()
+
+        val resultMap = client.parseBatchStatusResponse(
+            rawBody = body,
+            jobIdsToOriginalUrl = mapOf(
+                "spn2-job-1" to "https://example.org/one",
+                "spn2-job-2" to "https://example.org/article",
+                "spn2-job-3" to "https://example.org/blocked"
+            )
+        )
+
+        assertEquals(3, resultMap.size)
+        val pending = resultMap["spn2-job-1"] as? Spn2PollResult.Pending
+        assertNotNull(pending)
+        assertEquals(12, pending!!.embedsCount)
+        assertEquals(4, pending.outlinksCount)
+
+        val success = resultMap["spn2-job-2"] as? Spn2PollResult.Success
+        assertNotNull(success)
+        assertEquals(
+            "https://web.archive.org/web/20260412101112/https://example.org/article",
+            success!!.snapshotUrl
+        )
+        assertEquals(7.4, success.durationSec!!, 0.01)
+
+        assertTrue(resultMap["spn2-job-3"] is Spn2PollResult.PermanentError)
+    }
+
+    @Test
+    fun parseSystemStatus_detectsHealthyAndDegradedCluster() {
+        val healthy = client.parseSystemStatusResponse(
+            httpCode = 200,
+            rawBody = """{"status":"ok","recent_captures":420}"""
+        )
+        assertTrue(healthy.isHealthy)
+        assertEquals(420, healthy.recentCaptures)
+
+        val degraded = client.parseSystemStatusResponse(
+            httpCode = 503,
+            rawBody = "Service Unavailable"
+        )
+        assertTrue(!degraded.isHealthy)
+    }
 }
