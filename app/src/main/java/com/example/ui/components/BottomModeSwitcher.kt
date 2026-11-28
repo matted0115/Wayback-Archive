@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.History
@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -65,20 +67,36 @@ fun BottomModeSwitcher(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = CircleShape,
             color = ext.surfaceObsidian,
-            border = BorderStroke(1.dp, ext.hairlineBorder)
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        ext.hairlineBorderStrong,
+                        ext.hairlineBorder
+                    )
+                )
+            )
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(4.dp),
+                    .padding(5.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ModePillButton(
@@ -153,24 +171,37 @@ private fun ModePillButton(
         targetValue = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant,
         label = "tab_fg"
     )
-
-    val pulse = rememberInfiniteTransition(label = "tab_live")
-    val pulseAlpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(750, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 0.96f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
         ),
-        label = "tab_pulse"
+        label = "tab_icon_scale"
     )
+
+    val pulseAlpha = if (showLivePulse) {
+        val pulse = rememberInfiniteTransition(label = "tab_live")
+        val anim by pulse.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(750, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "tab_pulse"
+        )
+        anim
+    } else {
+        1f
+    }
 
     Surface(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.height(50.dp),
+        shape = CircleShape,
         color = containerColor,
-        border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)) else null
+        border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f)) else null
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -181,7 +212,9 @@ private fun ModePillButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier
+                    .size(18.dp)
+                    .scale(iconScale)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
@@ -203,10 +236,10 @@ private fun ModePillButton(
                 )
             }
             if (badgeCount > 0) {
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     shape = CircleShape,
-                    color = if (selected) ext.cyanAccent.copy(alpha = 0.2f) else ext.surfaceElevated
+                    color = if (selected) ext.cyanAccent.copy(alpha = 0.22f) else ext.surfaceElevated
                 ) {
                     Text(
                         text = if (badgeCount > 999) "999+" else badgeCount.toString(),

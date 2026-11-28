@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -45,8 +47,6 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
@@ -411,7 +411,7 @@ private fun CdxCheckerPanel(
                                 .testTag("cdx_import_txt_button")
                         )
                         SmallToolChip(
-                            icon = Icons.Rounded.ListAlt,
+                            icon = Icons.AutoMirrored.Rounded.ListAlt,
                             label = "Load Queue",
                             enabled = hasQueuedItems,
                             onClick = {
@@ -773,7 +773,7 @@ private fun CdxResultCard(
     val ext = WaybackTheme.extendedColors
     val (accent, badgeLabel, icon) = when (result) {
         is CdxLookupResult.Archived -> Triple(ext.emeraldAccent, "Archived", Icons.Rounded.CheckCircle)
-        is CdxLookupResult.NotArchived -> Triple(ext.amberAccent, "Not Archived", Icons.Rounded.HelpOutline)
+        is CdxLookupResult.NotArchived -> Triple(ext.amberAccent, "Not Archived", Icons.AutoMirrored.Rounded.HelpOutline)
         is CdxLookupResult.Error -> Triple(ext.coralError, "Error", Icons.Rounded.ErrorOutline)
     }
 
@@ -843,27 +843,27 @@ private fun CdxResultCard(
                             color = ext.emeraldAccent,
                             modifier = Modifier.weight(1f)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                             IconButton(
                                 onClick = { onCopyUrl(result.snapshotUrl) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ContentCopy,
                                     contentDescription = "Copy snapshot URL",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { onOpenUrl(result.snapshotUrl) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                     contentDescription = "Open Wayback snapshot",
                                     tint = ext.cyanAccent,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -884,13 +884,13 @@ private fun CdxResultCard(
                         )
                         IconButton(
                             onClick = { onCopyUrl(result.queryUrl) },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
                                 contentDescription = "Copy unarchived URL",
                                 tint = ext.amberAccent,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -910,13 +910,13 @@ private fun CdxResultCard(
                         )
                         IconButton(
                             onClick = { onCopyUrl(result.queryUrl) },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
                                 contentDescription = "Copy URL",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1036,14 +1036,15 @@ private fun Spn2ServerPanel(
                         }
                     }
 
-                    if (!overview?.errorMessage.isNullOrBlank()) {
+                    val errorText = overview?.errorMessage
+                    if (!errorText.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = ext.coralErrorContainer,
                             border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.4f))
                         ) {
                             Text(
-                                text = overview?.errorMessage.orEmpty(),
+                                text = errorText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.coralError,
                                 modifier = Modifier.padding(10.dp)

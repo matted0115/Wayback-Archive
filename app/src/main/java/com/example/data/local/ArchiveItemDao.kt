@@ -45,6 +45,9 @@ interface ArchiveItemDao {
     @Query("SELECT EXISTS(SELECT 1 FROM archive_items WHERE id = :id)")
     suspend fun existsById(id: Long): Boolean
 
+    @Query("SELECT * FROM archive_items WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ArchiveItemEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(items: List<ArchiveItemEntity>): List<Long>
 
@@ -64,6 +67,25 @@ interface ArchiveItemDao {
         jobId: String?,
         errorMessage: String?,
         updatedAt: Long = System.currentTimeMillis()
+    )
+
+    /**
+     * Restores an interrupted item back to PROCESSING without overwriting its original
+     * updatedAt timestamp so job timeout and age calculations stay exact.
+     */
+    @Query(
+        """
+        UPDATE archive_items
+        SET status = :processing,
+            jobId = :jobId,
+            errorMessage = NULL
+        WHERE id = :id
+        """
+    )
+    suspend fun markResumedProcessing(
+        id: Long,
+        jobId: String,
+        processing: ArchiveStatus = ArchiveStatus.PROCESSING
     )
 
     /**

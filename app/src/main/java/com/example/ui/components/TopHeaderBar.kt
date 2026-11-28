@@ -334,16 +334,21 @@ private fun BatchProgressSummaryCard(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "live_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
+    val pulseAlpha = if (uiState.isBatchActive) {
+        val pulseTransition = rememberInfiniteTransition(label = "live_pulse")
+        val anim by pulseTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse_alpha"
+        )
+        anim
+    } else {
+        1f
+    }
 
     val phase = uiState.workStatus.phase
     val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
@@ -391,15 +396,23 @@ private fun BatchProgressSummaryCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
-            color = when {
-                isWarningPhase && uiState.isBatchActive -> ext.amberAccent.copy(alpha = 0.45f)
-                uiState.isBatchActive -> ext.cyanAccent.copy(alpha = 0.42f)
-                else -> ext.hairlineBorder
-            }
+            brush = Brush.verticalGradient(
+                colors = when {
+                    isWarningPhase && uiState.isBatchActive -> listOf(
+                        ext.amberAccent.copy(alpha = 0.55f),
+                        ext.amberAccent.copy(alpha = 0.2f)
+                    )
+                    uiState.isBatchActive -> listOf(
+                        ext.cyanAccent.copy(alpha = 0.52f),
+                        ext.emeraldAccent.copy(alpha = 0.22f)
+                    )
+                    else -> listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
+                }
+            )
         )
     ) {
         Column(
@@ -558,7 +571,7 @@ private fun BatchProgressSummaryCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 QuickStatLink(
                     label = "Active",
@@ -567,7 +580,8 @@ private fun BatchProgressSummaryCard(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onJumpToHistoryFilter(HistoryFilter.WORKING)
-                    }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
                 QuickStatLink(
                     label = "Queued",
@@ -576,7 +590,8 @@ private fun BatchProgressSummaryCard(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onJumpToHistoryFilter(HistoryFilter.QUEUED)
-                    }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
                 QuickStatLink(
                     label = "Saved",
@@ -585,7 +600,8 @@ private fun BatchProgressSummaryCard(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onJumpToHistoryFilter(HistoryFilter.SUCCESSFUL)
-                    }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
                 QuickStatLink(
                     label = "Failed",
@@ -594,7 +610,8 @@ private fun BatchProgressSummaryCard(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onJumpToHistoryFilter(HistoryFilter.FAILED)
-                    }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -606,26 +623,33 @@ private fun QuickStatLink(
     label: String,
     count: Int,
     accent: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = ext.surfaceElevated.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, if (count > 0) accent.copy(alpha = 0.25f) else ext.hairlineBorder),
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
-        AnimatedCounterText(
-            count = count,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = accent
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            AnimatedCounterText(
+                count = count,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = accent
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }

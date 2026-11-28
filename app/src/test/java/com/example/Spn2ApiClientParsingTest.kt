@@ -242,4 +242,80 @@ class Spn2ApiClientParsingTest {
         )
         assertTrue(!degraded.isHealthy)
     }
+
+    @Test
+    fun parseBatchStatus_handlesWrappedJobsObjectAndKeyedMap() {
+        val wrappedBody = """
+            {
+              "jobs": [
+                {
+                  "job_id": "spn2-w1",
+                  "status": "success",
+                  "original_url": "https://example.com/a",
+                  "timestamp": "20261128070000"
+                },
+                {
+                  "job_id": "spn2-w2",
+                  "status": "pending"
+                }
+              ]
+            }
+        """.trimIndent()
+        val wrapped = client.parseBatchStatusResponse(
+            rawBody = wrappedBody,
+            jobIdsToOriginalUrl = mapOf(
+                "spn2-w1" to "https://example.com/a",
+                "spn2-w2" to "https://example.com/b"
+            )
+        )
+        assertEquals(2, wrapped.size)
+        assertTrue(wrapped["spn2-w1"] is Spn2PollResult.Success)
+        assertTrue(wrapped["spn2-w2"] is Spn2PollResult.Pending)
+
+        val keyedBody = """
+            {
+              "spn2-k1": {
+                "status": "success",
+                "original_url": "https://example.com/k1",
+                "timestamp": "20261128070500"
+              }
+            }
+        """.trimIndent()
+        val keyed = client.parseBatchStatusResponse(
+            rawBody = keyedBody,
+            jobIdsToOriginalUrl = mapOf("spn2-k1" to "https://example.com/k1")
+        )
+        assertEquals(1, keyed.size)
+        assertTrue(keyed["spn2-k1"] is Spn2PollResult.Success)
+    }
+
+    @Test
+    fun parseBatchStatus_broadcastsTopLevelRateLimitToAllJobs() {
+        val body = """
+            {
+              "status": "error",
+              "status_ext": "error:too-many-requests",
+              "message": "Too many requests"
+            }
+        """.trimIndent()
+        val map = client.parseBatchStatusResponse(
+            rawBody = body,
+            jobIdsToOriginalUrl = mapOf(
+                "spn2-1" to "https://example.com/1",
+                "spn2-2" to "https://example.com/2"
+            ),
+            retryAfterHeader = 20
+        )
+        assertEquals(2, map.size)
+        assertTrue(map["spn2-1"] is Spn2PollResult.RateLimited)
+        assertEquals(20, (map["spn2-2"] as Spn2PollResult.RateLimited).retryAfterSeconds)
+    }
+
+    @Test
+    fun parsePoll_emptyOrUnknownStatusIsTransientNotInfinitePending() {
+        val emptyObj = client.parsePollResponse(200, "{}", "https://example.com")
+        val unknown = client.parsePollResponse(200, """{"status":"not_found"}""", "https://example.com")
+        assertTrue(emptyObj is Spn2PollResult.TransientFailure)
+        assertTrue(unknown is Spn2PollResult.TransientFailure)
+    }
 }

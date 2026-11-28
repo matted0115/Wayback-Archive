@@ -365,6 +365,10 @@ class MainViewModel(
             workCoordinator.workStatus.collect { status ->
                 val currentlyRunning = status.isRunning
                 if (wasRunningPreviously && !currentlyRunning) {
+                    if (!status.isEnqueued) {
+                        // Guarantee zero orphaned SUBMITTING/PROCESSING rows after stop, cancel, or finish
+                        repository.resetInFlightToQueued()
+                    }
                     val err = status.lastError
                     if (!err.isNullOrBlank() && err != lastReportedWorkerError) {
                         lastReportedWorkerError = err

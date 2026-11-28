@@ -57,6 +57,8 @@ class ArchiveRepository(
 
     suspend fun exists(id: Long): Boolean = dao.existsById(id)
 
+    suspend fun getById(id: Long): ArchiveItemEntity? = dao.getById(id)
+
     suspend fun markSubmitting(id: Long) {
         dao.updateProgress(
             id = id,
@@ -70,6 +72,19 @@ class ArchiveRepository(
         dao.updateProgress(
             id = id,
             status = ArchiveStatus.PROCESSING,
+            jobId = jobId,
+            errorMessage = null
+        )
+    }
+
+    suspend fun markResumedProcessing(id: Long, jobId: String) {
+        dao.markResumedProcessing(id = id, jobId = jobId)
+    }
+
+    suspend fun saveJobIdQueued(id: Long, jobId: String) {
+        dao.updateProgress(
+            id = id,
+            status = ArchiveStatus.QUEUED,
             jobId = jobId,
             errorMessage = null
         )

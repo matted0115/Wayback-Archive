@@ -52,6 +52,11 @@ data class Spn2StatusResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class Spn2BatchJobsWrapper(
+    @Json(name = "jobs") val jobs: List<Spn2StatusResponse>? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class Spn2UserStatusResponse(
     @Json(name = "available") val available: Int? = null,
     @Json(name = "processing") val processing: Int? = null,
@@ -174,6 +179,10 @@ class Spn2ApiClient {
     private val statusAdapter = moshi.adapter(Spn2StatusResponse::class.java)
     private val statusListAdapter = moshi.adapter<List<Spn2StatusResponse>>(
         Types.newParameterizedType(List::class.java, Spn2StatusResponse::class.java)
+    )
+    private val batchJobsWrapperAdapter = moshi.adapter(Spn2BatchJobsWrapper::class.java)
+    private val statusMapAdapter = moshi.adapter<Map<String, Spn2StatusResponse>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Spn2StatusResponse::class.java)
     )
     private val userStatusAdapter = moshi.adapter(Spn2UserStatusResponse::class.java)
     private val systemStatusAdapter = moshi.adapter(Spn2SystemStatusResponse::class.java)
@@ -325,9 +334,6 @@ class Spn2ApiClient {
         val formBuilder = FormBody.Builder()
             .add("url", url)
             .add("capture_all", "1")
-            // Official SPN2 batch optimization: avoids waiting for slow CDX indexing while
-            // still returning status="success", timestamp, and original_url once captured.
-            .add("delay_wb_availability", "1")
 
         if (captureOutlinks) {
             formBuilder.add("capture_outlinks", "1")
@@ -414,20 +420,21 @@ class Spn2ApiClient {
                     }
                 }
                 if (!response.isSuccessful) {
-                    // Fallback to individual polling if batch POST isn't accepted
-                    return@withContext jobIdsToOriginalUrl.mapValues { (jobId, url) ->
-                        pollJobStatus(jobId, url, credentials)
-                    }
+                    // Fallback to individual polling if batch POST isn't accepted, stopping on 429
+                    return@withContext pollIndividuallyWithRateGuard(jobIdsToOriginalUrl, credentials)
                 }
 
                 val parsedMap = parseBatchStatusResponse(rawBody, jobIdsToOriginalUrl, retryAfter)
-                if (parsedMap.isNotEmpty()) {
-                    parsedMap
-                } else {
-                    jobIdsToOriginalUrl.mapValues { (jobId, url) ->
-                        pollJobStatus(jobId, url, credentials)
-                    }
+                val completeMap = LinkedHashMap<String, Spn2PollResult>(jobIdsToOriginalUrl.size)
+                completeMap.putAll(parsedMap)
+
+                // If batch POST omitted any requested job IDs, poll ONLY the missing ones individually
+                // so no active job is ever skipped in a tight polling loop!
+                val missing = jobIdsToOriginalUrl.filterKeys { it !in completeMap }
+                if (missing.isNotEmpty()) {
+                    completeMap.putAll(pollIndividuallyWithRateGuard(missing, credentials))
                 }
+                completeMap
             }
         } catch (e: IOException) {
             val transient = Spn2PollResult.TransientFailure(
@@ -435,6 +442,27 @@ class Spn2ApiClient {
             )
             jobIdsToOriginalUrl.keys.associateWith { transient }
         }
+    }
+
+    private suspend fun pollIndividuallyWithRateGuard(
+        jobs: Map<String, String>,
+        credentials: S3Credentials
+    ): Map<String, Spn2PollResult> {
+        val results = LinkedHashMap<String, Spn2PollResult>(jobs.size)
+        var rateLimitedResult: Spn2PollResult.RateLimited? = null
+        for ((jobId, url) in jobs) {
+            val activeRl = rateLimitedResult
+            if (activeRl != null) {
+                results[jobId] = activeRl
+                continue
+            }
+            val single = pollJobStatus(jobId, url, credentials)
+            results[jobId] = single
+            if (single is Spn2PollResult.RateLimited) {
+                rateLimitedResult = single
+            }
+        }
+        return results
     }
 
     suspend fun pollJobStatus(
@@ -585,13 +613,10 @@ class Spn2ApiClient {
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (response.isSuccessful) {
-                        val parsedList = runCatching { statusListAdapter.fromJson(body) }.getOrNull()
-                        if (!parsedList.isNullOrEmpty()) {
-                            parsedList.forEach { item ->
-                                val id = item.jobId?.takeIf { it.isNotBlank() } ?: return@forEach
-                                val fallbackUrl = chunkMap[id].orEmpty()
-                                results.add(toServerTaskSnapshot(item, id, fallbackUrl))
-                            }
+                        val parsedItems = extractBatchStatusItems(body)
+                        parsedItems.forEach { (resolvedId, item) ->
+                            val fallbackUrl = chunkMap[resolvedId].orEmpty()
+                            results.add(toServerTaskSnapshot(item, resolvedId, fallbackUrl))
                         }
                     }
                 }
@@ -690,22 +715,84 @@ class Spn2ApiClient {
         )
     }
 
+    private fun extractBatchStatusItems(rawBody: String): List<Pair<String, Spn2StatusResponse>> {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        // Shape 1: Bare JSON array `[{"job_id":"...", "status":"..."}, ...]`
+        if (trimmed.startsWith("[")) {
+            val list = runCatching { statusListAdapter.fromJson(trimmed) }.getOrNull().orEmpty()
+            return list.mapNotNull { item ->
+                val id = item.jobId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                id to item
+            }
+        }
+
+        // Shape 2: Wrapped object `{"jobs": [{"job_id":"...", ...}]}`
+        val wrapped = runCatching { batchJobsWrapperAdapter.fromJson(trimmed) }.getOrNull()?.jobs
+        if (!wrapped.isNullOrEmpty()) {
+            return wrapped.mapNotNull { item ->
+                val id = item.jobId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                id to item
+            }
+        }
+
+        // Shape 3: Keyed dictionary `{"spn2-abc": {"status":"..."}, ...}`
+        val keyedMap = runCatching { statusMapAdapter.fromJson(trimmed) }.getOrNull()
+        if (!keyedMap.isNullOrEmpty()) {
+            val pairs = keyedMap.entries.mapNotNull { (key, value) ->
+                val id = value.jobId?.takeIf { it.isNotBlank() } ?: key.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                if (value.status.isNullOrBlank() && value.timestamp.isNullOrBlank() && value.statusExt.isNullOrBlank()) {
+                    return@mapNotNull null
+                }
+                id to value
+            }
+            if (pairs.isNotEmpty()) return pairs
+        }
+
+        return emptyList()
+    }
+
     internal fun parseBatchStatusResponse(
         rawBody: String,
         jobIdsToOriginalUrl: Map<String, String>,
         retryAfterHeader: Int? = null
     ): Map<String, Spn2PollResult> {
-        val parsedList = runCatching { statusListAdapter.fromJson(rawBody) }.getOrNull()
-            ?: return emptyMap()
-        if (parsedList.isEmpty()) return emptyMap()
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return emptyMap()
 
-        val map = LinkedHashMap<String, Spn2PollResult>(parsedList.size)
-        for (item in parsedList) {
-            val jobId = item.jobId?.takeIf { it.isNotBlank() } ?: continue
-            val origUrl = jobIdsToOriginalUrl[jobId] ?: item.originalUrl.orEmpty()
-            map[jobId] = classifyParsedStatus(item, origUrl, retryAfterHeader)
+        val extracted = extractBatchStatusItems(trimmed)
+        if (extracted.isNotEmpty()) {
+            val map = LinkedHashMap<String, Spn2PollResult>(extracted.size)
+            for ((jobId, item) in extracted) {
+                val origUrl = jobIdsToOriginalUrl[jobId] ?: item.originalUrl.orEmpty()
+                map[jobId] = classifyParsedStatus(item, origUrl, retryAfterHeader)
+            }
+            return map
         }
-        return map
+
+        // Shape 4: Top-level error object (e.g. `{"status":"error","status_ext":"error:too-many-requests"}`)
+        // Return the error for every job in the batch instead of falling back to N individual GETs!
+        if (trimmed.startsWith("{")) {
+            val topLevel = runCatching { statusAdapter.fromJson(trimmed) }.getOrNull()
+            if (topLevel != null && topLevel.status.equals("error", ignoreCase = true)) {
+                val ext = topLevel.statusExt?.trim().orEmpty()
+                val msg = (topLevel.message ?: topLevel.exception)?.trim().orEmpty()
+                val broadcast = if (ext.equals("error:too-many-requests", ignoreCase = true) ||
+                    msg.contains("too many requests", ignoreCase = true)
+                ) {
+                    Spn2PollResult.RateLimited(retryAfterHeader)
+                } else {
+                    Spn2PollResult.TransientFailure(
+                        friendlyErrorReason(ext, msg, "Temporary SPN2 batch status error")
+                    )
+                }
+                return jobIdsToOriginalUrl.keys.associateWith { broadcast }
+            }
+        }
+
+        return emptyMap()
     }
 
     internal fun parseSubmitResponse(
@@ -818,8 +905,8 @@ class Spn2ApiClient {
         originalUrl: String,
         retryAfterHeader: Int?
     ): Spn2PollResult {
-        return when (parsed.status?.lowercase(Locale.ROOT)) {
-            "pending" -> Spn2PollResult.Pending(
+        return when (parsed.status?.trim()?.lowercase(Locale.ROOT)) {
+            "pending", "queued", "in_progress", "running" -> Spn2PollResult.Pending(
                 embedsCount = parsed.counters?.embeds ?: 0,
                 outlinksCount = parsed.counters?.outlinks ?: 0
             )
@@ -841,7 +928,7 @@ class Spn2ApiClient {
                     )
                 }
             }
-            "error" -> {
+            "error", "failed", "cancelled" -> {
                 val ext = parsed.statusExt?.trim().orEmpty()
                 val msg = (parsed.message ?: parsed.exception)?.trim().orEmpty()
                 val friendly = friendlyErrorReason(
@@ -857,10 +944,12 @@ class Spn2ApiClient {
                     Spn2PollResult.PermanentError(friendly)
                 }
             }
-            else -> Spn2PollResult.Pending(
-                embedsCount = parsed.counters?.embeds ?: 0,
-                outlinksCount = parsed.counters?.outlinks ?: 0
-            )
+            else -> {
+                val unknownStatus = parsed.status?.trim().orEmpty().ifEmpty { "empty" }
+                Spn2PollResult.TransientFailure(
+                    "SPN2 returned unrecognized job status ($unknownStatus)"
+                )
+            }
         }
     }
 

@@ -882,11 +882,11 @@ private fun QueueQuickActionBar(
                 color = ext.surfaceObsidian,
                 border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(40.dp)
                     .testTag("queue_select_mode_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -894,7 +894,7 @@ private fun QueueQuickActionBar(
                         imageVector = Icons.Rounded.CheckBox,
                         contentDescription = "Select queue items",
                         tint = ext.cyanAccent,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Select",
@@ -910,14 +910,14 @@ private fun QueueQuickActionBar(
                     onClearAllQueue()
                 },
                 shape = CircleShape,
-                color = ext.coralErrorContainer.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.45f)),
+                color = ext.coralErrorContainer.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.48f)),
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(40.dp)
                     .testTag("queue_clear_all_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -954,14 +954,14 @@ private fun QueueSelectionHeaderBar(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("queue_selection_context_bar"),
-        shape = RoundedCornerShape(16.dp),
-        color = ext.cyanContainer.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.5f))
+        shape = RoundedCornerShape(18.dp),
+        color = ext.cyanContainer.copy(alpha = 0.48f),
+        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.55f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -973,7 +973,7 @@ private fun QueueSelectionHeaderBar(
             )
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -985,11 +985,11 @@ private fun QueueSelectionHeaderBar(
                     color = ext.surfaceObsidian,
                     border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(38.dp)
                         .testTag("queue_select_all_chip")
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1007,14 +1007,14 @@ private fun QueueSelectionHeaderBar(
                     },
                     shape = CircleShape,
                     color = ext.surfaceObsidian,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Exit queue selection",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }

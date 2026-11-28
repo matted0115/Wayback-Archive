@@ -123,21 +123,22 @@ fun ArchiveQueueCard(
         else -> ext.hairlineBorderStrong
     }
 
+    val workerIsRunning = activeWorkStatus?.isRunning == true
+    val workerIsWaitingNetwork = activeWorkStatus?.isEnqueued == true
     val isLiveActiveCard = item.status == ArchiveStatus.PROCESSING &&
-        activeWorkStatus != null &&
-        activeWorkStatus.isRunning &&
+        workerIsRunning &&
         activeWorkStatus.currentUrl == item.originalUrl
 
     val processingStartMs = when {
-        isLiveActiveCard && (activeWorkStatus?.processingStartedMs ?: 0L) > 0L ->
-            activeWorkStatus!!.processingStartedMs
+        isLiveActiveCard && activeWorkStatus.processingStartedMs > 0L ->
+            activeWorkStatus.processingStartedMs
         item.status == ArchiveStatus.PROCESSING -> item.updatedAt
         else -> 0L
     }
 
-    var elapsedSeconds by remember(item.id, item.status, processingStartMs) {
+    var elapsedSeconds by remember(item.id, item.status, processingStartMs, workerIsRunning) {
         mutableIntStateOf(
-            if (item.status == ArchiveStatus.PROCESSING && processingStartMs > 0L) {
+            if (item.status == ArchiveStatus.PROCESSING && processingStartMs > 0L && workerIsRunning) {
                 ((System.currentTimeMillis() - processingStartMs) / 1000L).toInt().coerceAtLeast(0)
             } else {
                 0
@@ -145,8 +146,8 @@ fun ArchiveQueueCard(
         )
     }
 
-    LaunchedEffect(item.id, item.status, processingStartMs) {
-        while (item.status == ArchiveStatus.PROCESSING && processingStartMs > 0L) {
+    LaunchedEffect(item.id, item.status, processingStartMs, workerIsRunning) {
+        while (item.status == ArchiveStatus.PROCESSING && processingStartMs > 0L && workerIsRunning) {
             elapsedSeconds = ((System.currentTimeMillis() - processingStartMs) / 1000L)
                 .toInt()
                 .coerceAtLeast(0)
@@ -161,7 +162,7 @@ fun ArchiveQueueCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -177,7 +178,7 @@ fun ArchiveQueueCard(
                 }
             )
             .testTag("queue_card_${item.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = cardSurfaceColor,
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
@@ -186,10 +187,10 @@ fun ArchiveQueueCard(
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
                 .then(
-                    if (isActiveItem) {
+                    if (isActiveItem && workerIsRunning) {
                         Modifier.ambientRadialGlow(
                             color = if (item.status == ArchiveStatus.PROCESSING) ext.amberAccent else ext.cyanAccent,
-                            alpha = 0.13f,
+                            alpha = 0.14f,
                             centerXFraction = 0.12f,
                             centerYFraction = 0.3f
                         )
@@ -198,10 +199,10 @@ fun ArchiveQueueCard(
                     }
                 )
         ) {
-            // Crisp 3.dp vertical status indicator bar for instant 480 DPI visual scanning
+            // Crisp 3.5.dp vertical status indicator bar for instant 480 DPI visual scanning
             Box(
                 modifier = Modifier
-                    .width(3.dp)
+                    .width(3.5.dp)
                     .fillMaxHeight()
                     .background(accentStripeColor)
             )
@@ -281,7 +282,9 @@ fun ArchiveQueueCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
-                            if (item.status == ArchiveStatus.FAILED) {
+                            val allowForceRetry = item.status == ArchiveStatus.FAILED ||
+                                (item.status == ArchiveStatus.PROCESSING && (!workerIsRunning || elapsedSeconds >= 75))
+                            if (allowForceRetry) {
                                 IconButton(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -435,7 +438,7 @@ fun ArchiveQueueCard(
                     }
                 }
 
-                // Live SPN2 working detail with foreground elapsed timer + animated neon laser beam
+                // Live SPN2 working detail with worker-aware timer + animated neon laser beam
                 AnimatedVisibility(visible = isActiveItem) {
                     Column(
                         modifier = Modifier
@@ -443,30 +446,38 @@ fun ArchiveQueueCard(
                             .padding(end = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val liveLine = when (item.status) {
-                            ArchiveStatus.PROCESSING -> {
-                                val embeds = if (isLiveActiveCard) activeWorkStatus?.embedsCaptured ?: 0 else 0
+                        val liveLine = when {
+                            workerIsWaitingNetwork -> "Offline · auto-resumes when connected"
+                            !workerIsRunning -> "Paused · tap Start or Retry to resume"
+                            item.status == ArchiveStatus.PROCESSING -> {
+                                val embeds = if (isLiveActiveCard) activeWorkStatus.embedsCaptured else 0
                                 val resSuffix = if (embeds > 0) " · $embeds resources" else ""
                                 val timerPrefix = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "starting"
-                                "Capturing on Wayback ($timerPrefix)$resSuffix"
+                                if (elapsedSeconds >= 70) {
+                                    "Capturing on Wayback ($timerPrefix · checking snapshot)$resSuffix"
+                                } else {
+                                    "Capturing on Wayback ($timerPrefix)$resSuffix"
+                                }
                             }
                             else -> "Submitting capture request to SPN2…"
                         }
                         Text(
                             text = liveLine,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (item.status == ArchiveStatus.PROCESSING) {
-                                ext.amberAccent.copy(alpha = 0.94f)
-                            } else {
-                                ext.cyanAccent.copy(alpha = 0.92f)
+                            color = when {
+                                !workerIsRunning -> ext.queuedSlate
+                                item.status == ArchiveStatus.PROCESSING -> ext.amberAccent.copy(alpha = 0.94f)
+                                else -> ext.cyanAccent.copy(alpha = 0.92f)
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        ActiveCaptureShimmerBar(
-                            accentColor = if (item.status == ArchiveStatus.PROCESSING) ext.amberAccent else ext.cyanAccent,
-                            secondaryColor = ext.emeraldAccent
-                        )
+                        if (workerIsRunning) {
+                            ActiveCaptureShimmerBar(
+                                accentColor = if (item.status == ArchiveStatus.PROCESSING) ext.amberAccent else ext.cyanAccent,
+                                secondaryColor = ext.emeraldAccent
+                            )
+                        }
                     }
                 }
 

@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -90,9 +91,18 @@ fun ThumbControlDock(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         color = ext.surfaceObsidian,
-        border = BorderStroke(1.dp, ext.hairlineBorder)
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = if (uiState.isBatchActive) {
+                    listOf(ext.cyanAccent.copy(alpha = 0.45f), ext.hairlineBorder)
+                } else {
+                    listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
+                }
+            )
+        )
     ) {
         Column(
             modifier = Modifier
@@ -392,9 +402,9 @@ fun ThumbControlDock(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(52.dp)
+                                    .height(54.dp)
                                     .testTag("pause_batch_button"),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ext.amberAccent,
                                     contentColor = MaterialTheme.colorScheme.onTertiary
@@ -419,9 +429,9 @@ fun ThumbControlDock(
                                     onCancelBatch()
                                 },
                                 modifier = Modifier
-                                    .height(52.dp)
+                                    .height(54.dp)
                                     .testTag("cancel_batch_button"),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = ext.coralError
@@ -454,9 +464,9 @@ fun ThumbControlDock(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(52.dp)
+                                    .height(54.dp)
                                     .testTag("resume_batch_button"),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ext.cyanAccent,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -481,9 +491,9 @@ fun ThumbControlDock(
                                     onCancelBatch()
                                 },
                                 modifier = Modifier
-                                    .height(52.dp)
+                                    .height(54.dp)
                                     .testTag("cancel_paused_button"),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = ext.coralError
@@ -508,9 +518,9 @@ fun ThumbControlDock(
                             enabled = canStart,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .height(54.dp)
                                 .testTag("start_batch_button"),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ext.cyanAccent,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
