@@ -1,0 +1,6 @@
+{
+  "name": "Wayback Batch",
+  "description": "Batch URL archiver for the Internet Archive Save Page Now (SPN2) API with background WorkManager execution, encrypted S3 credentials, and AMOLED One UI 7 ergonomics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,94 @@
+package com.example.data.repository
+
+import com.example.data.local.ArchiveItemDao
+import com.example.data.local.ArchiveItemEntity
+import com.example.data.model.ArchiveStatus
+import kotlinx.coroutines.flow.Flow
+
+data class EnqueueResult(
+    val addedCount: Int,
+    val duplicateCount: Int
+)
+
+class ArchiveRepository(
+    private val dao: ArchiveItemDao
+) {
+    val allItems: Flow<List<ArchiveItemEntity>> = dao.observeAll()
+
+    suspend fun getAllSnapshot(): List<ArchiveItemEntity> = dao.getAllSnapshot()
+
+    suspend fun enqueueUrls(urls: List<String>): EnqueueResult {
+        if (urls.isEmpty()) return EnqueueResult(0, 0)
+        val now = System.currentTimeMillis()
+        val entities = urls.mapIndexed { index, url ->
+            ArchiveItemEntity(
+                originalUrl = url,
+                status = ArchiveStatus.QUEUED,
+                createdAt = now + index,
+                updatedAt = now + index
+            )
+        }
+        val rowIds = dao.insertAll(entities)
+        val added = rowIds.count { it != -1L }
+        val duplicates = entities.size - added
+        return EnqueueResult(addedCount = added, duplicateCount = duplicates)
+    }
+
+    suspend fun getNextQueued(): ArchiveItemEntity? = dao.getNextByStatus(ArchiveStatus.QUEUED)
+
+    suspend fun countAll(): Int = dao.countAll()
+
+    suspend fun countByStatus(status: ArchiveStatus): Int = dao.countByStatus(status)
+
+    suspend fun markSubmitting(id: Long) {
+        dao.updateProgress(
+            id = id,
+            status = ArchiveStatus.SUBMITTING,
+            jobId = null,
+            errorMessage = null
+        )
+    }
+
+    suspend fun markProcessing(id: Long, jobId: String) {
+        dao.updateProgress(
+            id = id,
+            status = ArchiveStatus.PROCESSING,
+            jobId = jobId,
+            errorMessage = null
+        )
+    }
+
+    suspend fun markArchived(id: Long, snapshotUrl: String, timestamp: String) {
+        dao.markArchived(
+            id = id,
+            snapshotUrl = snapshotUrl,
+            timestamp = timestamp
+        )
+    }
+
+    suspend fun markFailed(id: Long, errorMessage: String) {
+        dao.markFailed(
+            id = id,
+            errorMessage = errorMessage
+        )
+    }
+
+    suspend fun resetItemToQueued(id: Long) {
+        dao.updateProgress(
+            id = id,
+            status = ArchiveStatus.QUEUED,
+            jobId = null,
+            errorMessage = null
+        )
+    }
+
+    suspend fun resetFailedToQueued(): Int = dao.resetFailedToQueued()
+
+    suspend fun resetInFlightToQueued(): Int = dao.resetInFlightToQueued()
+
+    suspend fun deleteById(id: Long) = dao.deleteById(id)
+
+    suspend fun deleteCompleted(): Int = dao.deleteCompleted()
+
+    suspend fun clearAll() = dao.clearAll()
+}
