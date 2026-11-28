@@ -330,9 +330,10 @@ fun ThumbControlDock(
                 } else {
                     uiState.settings.maxConcurrency
                 }
+                val pacePrefix = if (uiState.settings.smartAutoPace) "Auto " else ""
                 DockActionChip(
                     icon = Icons.Rounded.Tune,
-                    label = "${uiState.settings.cooldownSeconds}s · ${effectiveLanes}x",
+                    label = "${pacePrefix}${uiState.settings.cooldownSeconds}s · ${effectiveLanes}x",
                     accentColor = ext.cyanAccent,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

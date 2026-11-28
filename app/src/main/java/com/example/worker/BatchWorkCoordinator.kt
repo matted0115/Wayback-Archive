@@ -24,6 +24,8 @@ data class BatchWorkStatus(
     val cooldownUntilMs: Long = 0L,
     val processingStartedMs: Long = 0L,
     val embedsCaptured: Int = 0,
+    val urlsPerMinute: Float = 0f,
+    val effectivePaceMs: Long = 0L,
     val statusDetail: String = "",
     val lastError: String? = null
 )
@@ -51,6 +53,8 @@ class BatchWorkCoordinator(context: Context) {
                     cooldownUntilMs = progress.getLong(BatchArchiveWorker.KEY_COOLDOWN_UNTIL_MS, 0L),
                     processingStartedMs = progress.getLong(BatchArchiveWorker.KEY_PROCESSING_STARTED_MS, 0L),
                     embedsCaptured = progress.getInt(BatchArchiveWorker.KEY_EMBEDS_CAPTURED, 0),
+                    urlsPerMinute = progress.getFloat(BatchArchiveWorker.KEY_URLS_PER_MINUTE, 0f),
+                    effectivePaceMs = progress.getLong(BatchArchiveWorker.KEY_EFFECTIVE_PACE_MS, 0L),
                     statusDetail = progress.getString(BatchArchiveWorker.KEY_STATUS_DETAIL).orEmpty()
                 )
 
@@ -101,15 +105,12 @@ class BatchWorkCoordinator(context: Context) {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        // Linear 10s backoff guarantees rapid automatic revival by Android's SystemJobService
-        // the moment internet returns—even when screen is off or the app was swiped away.
         val request = OneTimeWorkRequestBuilder<BatchArchiveWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 10L, TimeUnit.SECONDS)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
-        // Replace any stale/blocked/finished work cleanly without ever interrupting a RUNNING worker
         workManager.enqueueUniqueWork(
             BatchArchiveWorker.UNIQUE_WORK_NAME,
             ExistingWorkPolicy.REPLACE,

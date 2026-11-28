@@ -60,7 +60,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: 9.3.1
+          gradle-version: current
 
       - name: Check Keystore Secret Availability
         id: check_keystore
@@ -118,7 +118,7 @@ jobs:
           echo "KEY_PASSWORD=${KEY_PASS}" >> "$GITHUB_ENV"
 
       - name: Build Signed Release APK
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: gradle :app:assembleRelease --no-daemon -Dksp.incremental=false --stacktrace
 
       - name: Rename Signed APK Artifact
         run: |
@@ -133,7 +133,7 @@ jobs:
           echo "ARTIFACT_NAME=${ARTIFACT_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload Signed Release APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_NAME }}
           path: ${{ env.ARTIFACT_NAME }}

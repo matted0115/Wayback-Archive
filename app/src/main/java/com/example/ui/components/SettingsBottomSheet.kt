@@ -52,7 +52,8 @@ fun SettingsBottomSheet(
     onDismiss: () -> Unit,
     onCooldownChanged: (Int) -> Unit,
     onConcurrencyChanged: (Int) -> Unit,
-    onApplySpeedPreset: (cooldownSeconds: Int, maxConcurrency: Int) -> Unit,
+    onApplySpeedPreset: (cooldownSeconds: Int, maxConcurrency: Int, smartAutoPace: Boolean) -> Unit,
+    onSmartAutoPaceChanged: (Boolean) -> Unit,
     onStripTrackingParamsChanged: (Boolean) -> Unit,
     onCaptureOutlinksChanged: (Boolean) -> Unit,
     onSkipFirstArchiveChanged: (Boolean) -> Unit,
@@ -139,32 +140,32 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SpeedPresetPill(
-                            title = "Hyper",
-                            subtitle = "1s · 8 lanes",
-                            selected = settings.cooldownSeconds == 1 && settings.maxConcurrency == 8,
+                            title = "Auto-Max",
+                            subtitle = "4s · 4 lanes · Smart",
+                            selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 4 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 1
-                                lanesSlider = 8
-                                onApplySpeedPreset(1, 8)
+                                cooldownSlider = 4
+                                lanesSlider = 4
+                                onApplySpeedPreset(4, 4, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("preset_hyper")
+                                .testTag("preset_auto_max")
                         )
                         SpeedPresetPill(
-                            title = "Fast",
-                            subtitle = "2s · 5 lanes",
-                            selected = settings.cooldownSeconds == 2 && settings.maxConcurrency == 5,
+                            title = "Swift",
+                            subtitle = "3s · 6 lanes · Smart",
+                            selected = settings.cooldownSeconds == 3 && settings.maxConcurrency == 6 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 2
-                                lanesSlider = 5
-                                onApplySpeedPreset(2, 5)
+                                cooldownSlider = 3
+                                lanesSlider = 6
+                                onApplySpeedPreset(3, 6, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("preset_fast")
+                                .testTag("preset_swift")
                         )
                     }
 
@@ -173,28 +174,28 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SpeedPresetPill(
-                            title = "Balanced",
-                            subtitle = "4s · 3 lanes",
-                            selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 3,
+                            title = "Steady",
+                            subtitle = "6s · 3 lanes · Smart",
+                            selected = settings.cooldownSeconds == 6 && settings.maxConcurrency == 3 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 4
+                                cooldownSlider = 6
                                 lanesSlider = 3
-                                onApplySpeedPreset(4, 3)
+                                onApplySpeedPreset(6, 3, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("preset_balanced")
+                                .testTag("preset_steady")
                         )
                         SpeedPresetPill(
                             title = "Gentle",
-                            subtitle = "10s · 1 lane",
+                            subtitle = "10s · 1 lane · Manual",
                             selected = settings.cooldownSeconds == 10 && settings.maxConcurrency == 1,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 cooldownSlider = 10
                                 lanesSlider = 1
-                                onApplySpeedPreset(10, 1)
+                                onApplySpeedPreset(10, 1, false)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -271,7 +272,7 @@ fun SettingsBottomSheet(
                             color = ext.textMuted
                         )
                         Text(
-                            text = "5x (Recommended)",
+                            text = "4x (Optimal)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
                         )
@@ -350,7 +351,7 @@ fun SettingsBottomSheet(
                             color = ext.textMuted
                         )
                         Text(
-                            text = "2s (Default)",
+                            text = "4s (No-429 Optimal)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
                         )
@@ -362,6 +363,19 @@ fun SettingsBottomSheet(
                     }
                 }
             }
+
+            // 1b. Smart Anti-429 Auto-Pacing (prevents burst -> 80s ban loops)
+            OptionToggleCard(
+                title = "Smart Anti-429 Auto-Pacing",
+                subtitle = "Maintains smooth steady spacing right below SPN2's burst ceiling (~14 URLs/min sustained) instead of bursting 3–5 links and triggering 80s pauses. Auto-learns safe spacing if rate-limited.",
+                paramTag = if (settings.smartAutoPace) "Active · Sustained max speed, zero burst stalls" else "Manual · Uses fixed delay slider strictly",
+                checked = settings.smartAutoPace,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSmartAutoPaceChanged(it)
+                },
+                testTag = "toggle_smart_auto_pace"
+            )
 
             // 2. Skip Recently Archived (24h) — huge speed boost for large lists
             OptionToggleCard(

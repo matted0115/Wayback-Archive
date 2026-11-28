@@ -56,7 +56,8 @@ fun ItemDetailBottomSheet(
     onCopyUrl: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
-    onRemoveItem: (Long) -> Unit
+    onRemoveItem: (Long) -> Unit,
+    onCopyJobId: (String) -> Unit = onCopyUrl
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
@@ -131,7 +132,48 @@ fun ItemDetailBottomSheet(
                     DetailRow(label = "Added", value = addedFormatted)
                     DetailRow(label = "Updated", value = updatedFormatted)
                     if (!item.jobId.isNullOrBlank()) {
-                        DetailRow(label = "SPN2 Job ID", value = item.jobId)
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopyJobId(item.jobId)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = ext.cyanContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_copy_job_id")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "SPN2 Job ID (Tap to copy)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.cyanAccent.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = item.jobId,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = ext.cyanAccent
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy SPN2 Job ID",
+                                    tint = ext.cyanAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                     if (!item.timestamp.isNullOrBlank()) {
                         DetailRow(label = "Snapshot Timestamp", value = item.timestamp)
@@ -331,70 +373,68 @@ fun ItemDetailBottomSheet(
                 }
             }
 
-            // Bottom Retry / Remove buttons
-            if (item.status != ArchiveStatus.SUBMITTING && item.status != ArchiveStatus.PROCESSING) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (item.status == ArchiveStatus.FAILED) {
-                        Button(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onRetryItem(item.id)
-                                onDismiss()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("detail_retry_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ext.amberAccent,
-                                contentColor = MaterialTheme.colorScheme.onTertiary
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Re-Queue URL",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
+            // Bottom Retry / Remove buttons (Remove available for ALL statuses including active/submitted)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (item.status == ArchiveStatus.FAILED) {
+                    Button(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onRemoveItem(item.id)
+                            onRetryItem(item.id)
                             onDismiss()
                         },
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp)
-                            .testTag("detail_remove_button"),
+                            .testTag("detail_retry_button"),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.55f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = ext.coralError
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.amberAccent,
+                            contentColor = MaterialTheme.colorScheme.onTertiary
                         )
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = Icons.Rounded.Refresh,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Remove",
-                            style = MaterialTheme.typography.labelLarge
+                            text = "Re-Queue URL",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
                         )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRemoveItem(item.id)
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("detail_remove_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = ext.coralError
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Remove",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }

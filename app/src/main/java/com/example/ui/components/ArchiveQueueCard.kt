@@ -36,8 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Refresh
@@ -88,6 +88,7 @@ fun ArchiveQueueCard(
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
+    onCopyJobId: (String) -> Unit = onCopySnapshot,
     activeWorkStatus: BatchWorkStatus? = null,
     showTimestamp: Boolean = false,
     selectionMode: Boolean = false,
@@ -100,15 +101,15 @@ fun ArchiveQueueCard(
     val isActiveItem = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
 
     val cardBorderColor = when {
-        selectionMode && isSelected -> ext.cyanAccent.copy(alpha = 0.8f)
-        isActiveItem -> ext.cyanAccent.copy(alpha = 0.55f)
+        selectionMode && isSelected -> ext.cyanAccent.copy(alpha = 0.85f)
+        isActiveItem -> ext.cyanAccent.copy(alpha = 0.58f)
         item.status == ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.28f)
         item.status == ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.36f)
         else -> ext.hairlineBorder
     }
 
     val cardSurfaceColor = if (selectionMode && isSelected) {
-        ext.cyanContainer.copy(alpha = 0.32f)
+        ext.cyanContainer.copy(alpha = 0.34f)
     } else {
         ext.surfaceObsidian
     }
@@ -166,7 +167,7 @@ fun ArchiveQueueCard(
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCardClick()
                 },
-                onLongClick = if (onCardLongPress != null && !isActiveItem) {
+                onLongClick = if (onCardLongPress != null) {
                     {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onCardLongPress()
@@ -184,6 +185,18 @@ fun ArchiveQueueCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
+                .then(
+                    if (isActiveItem) {
+                        Modifier.ambientRadialGlow(
+                            color = if (item.status == ArchiveStatus.PROCESSING) ext.amberAccent else ext.cyanAccent,
+                            alpha = 0.13f,
+                            centerXFraction = 0.12f,
+                            centerYFraction = 0.3f
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             // Crisp 3.dp vertical status indicator bar for instant 480 DPI visual scanning
             Box(
@@ -196,10 +209,10 @@ fun ArchiveQueueCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 13.dp, end = 10.dp, top = 11.dp, bottom = 12.dp),
+                    .padding(start = 13.dp, end = 8.dp, top = 11.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Top row: selection circle (when selecting) + #position + status pill + timestamp + actions
+                // Top row: selection circle + #position + status pill + timestamp + single-click actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,7 +223,7 @@ fun ArchiveQueueCard(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (selectionMode && !isActiveItem) {
+                        if (selectionMode) {
                             Surface(
                                 shape = CircleShape,
                                 color = if (isSelected) ext.cyanAccent else ext.surfaceElevated,
@@ -323,23 +336,22 @@ fun ArchiveQueueCard(
                                 }
                             }
 
-                            if (!isActiveItem) {
-                                IconButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onRemoveItem(item.id)
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("remove_item_${item.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.delete_item_desc),
-                                        tint = ext.textMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                            // Single-click delete available on EVERY submitted/queued/active/saved/failed link
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onRemoveItem(item.id)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("remove_item_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = stringResource(R.string.delete_item_desc),
+                                    tint = if (isActiveItem) ext.coralError.copy(alpha = 0.88f) else ext.textMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                         }
                     }
@@ -356,6 +368,51 @@ fun ArchiveQueueCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 6.dp)
                 )
+
+                // Click-to-copy SPN2 Job ID pill whenever a job ID is present
+                val jobId = item.jobId
+                if (!jobId.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopyJobId(jobId)
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            color = ext.surfaceElevated,
+                            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.3f)),
+                            modifier = Modifier.testTag("copy_job_id_${item.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy SPN2 Job ID",
+                                    tint = ext.cyanAccent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = jobId,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFamily
+                                    ),
+                                    color = ext.cyanAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Snapshot link preview when archived
                 AnimatedVisibility(visible = item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
@@ -378,30 +435,39 @@ fun ArchiveQueueCard(
                     }
                 }
 
-                // Live SPN2 working detail with foreground elapsed timer + resource counter
+                // Live SPN2 working detail with foreground elapsed timer + animated neon laser beam
                 AnimatedVisibility(visible = isActiveItem) {
-                    val liveLine = when (item.status) {
-                        ArchiveStatus.PROCESSING -> {
-                            val embeds = if (isLiveActiveCard) activeWorkStatus?.embedsCaptured ?: 0 else 0
-                            val resSuffix = if (embeds > 0) " · $embeds resources" else ""
-                            val timerPrefix = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "starting"
-                            val jobShort = item.jobId?.take(14).orEmpty()
-                            if (jobShort.isNotEmpty()) {
-                                "Capturing ($timerPrefix)$resSuffix · $jobShort"
-                            } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val liveLine = when (item.status) {
+                            ArchiveStatus.PROCESSING -> {
+                                val embeds = if (isLiveActiveCard) activeWorkStatus?.embedsCaptured ?: 0 else 0
+                                val resSuffix = if (embeds > 0) " · $embeds resources" else ""
+                                val timerPrefix = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "starting"
                                 "Capturing on Wayback ($timerPrefix)$resSuffix"
                             }
+                            else -> "Submitting capture request to SPN2…"
                         }
-                        else -> "Submitting capture request to SPN2…"
+                        Text(
+                            text = liveLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.status == ArchiveStatus.PROCESSING) {
+                                ext.amberAccent.copy(alpha = 0.94f)
+                            } else {
+                                ext.cyanAccent.copy(alpha = 0.92f)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        ActiveCaptureShimmerBar(
+                            accentColor = if (item.status == ArchiveStatus.PROCESSING) ext.amberAccent else ext.cyanAccent,
+                            secondaryColor = ext.emeraldAccent
+                        )
                     }
-                    Text(
-                        text = liveLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.cyanAccent.copy(alpha = 0.92f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
                 }
 
                 // Exact SPN2 error reason when failed
@@ -492,16 +558,21 @@ private fun StatusPill(status: ArchiveStatus) {
             )
         }
 
-        val pulse = rememberInfiniteTransition(label = "pill_pulse")
-        val alpha by pulse.animateFloat(
-            initialValue = 0.55f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(700, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pill_alpha"
-        )
+        val alpha = if (visuals.isAnimated) {
+            val pulse = rememberInfiniteTransition(label = "pill_pulse")
+            val animated by pulse.animateFloat(
+                initialValue = 0.55f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(700, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "pill_alpha"
+            )
+            animated
+        } else {
+            1f
+        }
 
         Surface(
             shape = CircleShape,
@@ -511,7 +582,7 @@ private fun StatusPill(status: ArchiveStatus) {
             Row(
                 modifier = Modifier
                     .padding(horizontal = 9.dp, vertical = 4.dp)
-                    .alpha(if (visuals.isAnimated) alpha else 1f),
+                    .alpha(alpha),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {

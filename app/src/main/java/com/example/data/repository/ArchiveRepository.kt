@@ -55,6 +55,8 @@ class ArchiveRepository(
 
     suspend fun countByStatus(status: ArchiveStatus): Int = dao.countByStatus(status)
 
+    suspend fun exists(id: Long): Boolean = dao.existsById(id)
+
     suspend fun markSubmitting(id: Long) {
         dao.updateProgress(
             id = id,

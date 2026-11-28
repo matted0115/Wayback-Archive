@@ -1,29 +1,37 @@
 package com.example.data.local
 
 import android.content.Context
-import androidx.datastore.core.DataStore
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.data.model.BatchSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-private val Context.batchSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "wayback_batch_settings",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
-)
+class SettingsStore(context: Context) {
 
-class SettingsStore(private val context: Context) {
+    private val appContext = context.applicationContext
+    private val dataStore = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { _: CorruptionException ->
+            emptyPreferences()
+        },
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        produceFile = { appContext.preferencesDataStoreFile(SETTINGS_STORE_NAME) }
+    )
 
-    val settings: Flow<BatchSettings> = context.batchSettingsDataStore.data
+    val settings: Flow<BatchSettings> = dataStore.data
         .catch { exception ->
             if (exception is IOException) {
                 emit(emptyPreferences())
@@ -31,19 +39,7 @@ class SettingsStore(private val context: Context) {
                 throw exception
             }
         }
-        .map { prefs ->
-            BatchSettings(
-                cooldownSeconds = (prefs[KEY_COOLDOWN_SECONDS] ?: BatchSettings.DEFAULT_COOLDOWN_SECONDS)
-                    .coerceIn(BatchSettings.MIN_COOLDOWN_SECONDS, BatchSettings.MAX_COOLDOWN_SECONDS),
-                maxConcurrency = (prefs[KEY_MAX_CONCURRENCY] ?: BatchSettings.DEFAULT_CONCURRENCY)
-                    .coerceIn(BatchSettings.MIN_CONCURRENCY, BatchSettings.MAX_CONCURRENCY),
-                captureOutlinks = prefs[KEY_CAPTURE_OUTLINKS] ?: false,
-                skipFirstArchive = prefs[KEY_SKIP_FIRST_ARCHIVE] ?: false,
-                skipRecentlyArchived = prefs[KEY_SKIP_RECENTLY_ARCHIVED] ?: false,
-                stripTrackingParams = prefs[KEY_STRIP_TRACKING_PARAMS] ?: false,
-                isPaused = prefs[KEY_IS_PAUSED] ?: false
-            )
-        }
+        .map { prefs -> prefs.toBatchSettings() }
 
     suspend fun current(): BatchSettings = settings.first()
 
@@ -52,7 +48,7 @@ class SettingsStore(private val context: Context) {
             BatchSettings.MIN_COOLDOWN_SECONDS,
             BatchSettings.MAX_COOLDOWN_SECONDS
         )
-        context.batchSettingsDataStore.edit { it[KEY_COOLDOWN_SECONDS] = clamped }
+        dataStore.edit { it[KEY_COOLDOWN_SECONDS] = clamped }
     }
 
     suspend fun setMaxConcurrency(lanes: Int) {
@@ -60,47 +56,67 @@ class SettingsStore(private val context: Context) {
             BatchSettings.MIN_CONCURRENCY,
             BatchSettings.MAX_CONCURRENCY
         )
-        context.batchSettingsDataStore.edit { it[KEY_MAX_CONCURRENCY] = clamped }
+        dataStore.edit { it[KEY_MAX_CONCURRENCY] = clamped }
     }
 
-    suspend fun setSpeedPreset(cooldownSeconds: Int, maxConcurrency: Int) {
-        val clampedCooldown = cooldownSeconds.coerceIn(
-            BatchSettings.MIN_COOLDOWN_SECONDS,
-            BatchSettings.MAX_COOLDOWN_SECONDS
-        )
-        val clampedLanes = maxConcurrency.coerceIn(
-            BatchSettings.MIN_CONCURRENCY,
-            BatchSettings.MAX_CONCURRENCY
-        )
-        context.batchSettingsDataStore.edit {
-            it[KEY_COOLDOWN_SECONDS] = clampedCooldown
-            it[KEY_MAX_CONCURRENCY] = clampedLanes
+    suspend fun setSmartAutoPace(enabled: Boolean) {
+        dataStore.edit { it[KEY_SMART_AUTO_PACE] = enabled }
+    }
+
+    suspend fun setSpeedPreset(cooldownSeconds: Int, maxConcurrency: Int, smartAutoPace: Boolean = true) {
+        dataStore.edit {
+            it[KEY_COOLDOWN_SECONDS] = cooldownSeconds.coerceIn(
+                BatchSettings.MIN_COOLDOWN_SECONDS,
+                BatchSettings.MAX_COOLDOWN_SECONDS
+            )
+            it[KEY_MAX_CONCURRENCY] = maxConcurrency.coerceIn(
+                BatchSettings.MIN_CONCURRENCY,
+                BatchSettings.MAX_CONCURRENCY
+            )
+            it[KEY_SMART_AUTO_PACE] = smartAutoPace
         }
     }
 
     suspend fun setCaptureOutlinks(enabled: Boolean) {
-        context.batchSettingsDataStore.edit { it[KEY_CAPTURE_OUTLINKS] = enabled }
+        dataStore.edit { it[KEY_CAPTURE_OUTLINKS] = enabled }
     }
 
     suspend fun setSkipFirstArchive(enabled: Boolean) {
-        context.batchSettingsDataStore.edit { it[KEY_SKIP_FIRST_ARCHIVE] = enabled }
+        dataStore.edit { it[KEY_SKIP_FIRST_ARCHIVE] = enabled }
     }
 
     suspend fun setSkipRecentlyArchived(enabled: Boolean) {
-        context.batchSettingsDataStore.edit { it[KEY_SKIP_RECENTLY_ARCHIVED] = enabled }
+        dataStore.edit { it[KEY_SKIP_RECENTLY_ARCHIVED] = enabled }
     }
 
     suspend fun setStripTrackingParams(enabled: Boolean) {
-        context.batchSettingsDataStore.edit { it[KEY_STRIP_TRACKING_PARAMS] = enabled }
+        dataStore.edit { it[KEY_STRIP_TRACKING_PARAMS] = enabled }
     }
 
     suspend fun setPaused(paused: Boolean) {
-        context.batchSettingsDataStore.edit { it[KEY_IS_PAUSED] = paused }
+        dataStore.edit { it[KEY_IS_PAUSED] = paused }
+    }
+
+    private fun Preferences.toBatchSettings(): BatchSettings {
+        return BatchSettings(
+            cooldownSeconds = (this[KEY_COOLDOWN_SECONDS] ?: BatchSettings.DEFAULT_COOLDOWN_SECONDS)
+                .coerceIn(BatchSettings.MIN_COOLDOWN_SECONDS, BatchSettings.MAX_COOLDOWN_SECONDS),
+            maxConcurrency = (this[KEY_MAX_CONCURRENCY] ?: BatchSettings.DEFAULT_CONCURRENCY)
+                .coerceIn(BatchSettings.MIN_CONCURRENCY, BatchSettings.MAX_CONCURRENCY),
+            smartAutoPace = this[KEY_SMART_AUTO_PACE] ?: true,
+            captureOutlinks = this[KEY_CAPTURE_OUTLINKS] ?: false,
+            skipFirstArchive = this[KEY_SKIP_FIRST_ARCHIVE] ?: true,
+            skipRecentlyArchived = this[KEY_SKIP_RECENTLY_ARCHIVED] ?: false,
+            stripTrackingParams = this[KEY_STRIP_TRACKING_PARAMS] ?: false,
+            isPaused = this[KEY_IS_PAUSED] ?: false
+        )
     }
 
     companion object {
+        private const val SETTINGS_STORE_NAME = "wayback_batch_settings"
         private val KEY_COOLDOWN_SECONDS = intPreferencesKey("cooldown_seconds")
         private val KEY_MAX_CONCURRENCY = intPreferencesKey("max_concurrency")
+        private val KEY_SMART_AUTO_PACE = booleanPreferencesKey("smart_auto_pace")
         private val KEY_CAPTURE_OUTLINKS = booleanPreferencesKey("capture_outlinks")
         private val KEY_SKIP_FIRST_ARCHIVE = booleanPreferencesKey("skip_first_archive")
         private val KEY_SKIP_RECENTLY_ARCHIVED = booleanPreferencesKey("skip_recently_archived")

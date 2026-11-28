@@ -7,7 +7,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
@@ -46,21 +48,21 @@ sealed interface CdxLookupResult {
 
 /**
  * Queries the official Internet Archive Wayback CDX Server API
- * (`https://web.archive.org/cdx/search/cdx`) to verify whether one or many URLs
- * have ever been archived before, returning the latest snapshot timestamp & link.
+ * (`https://web.archive.org/cdx/search/cdx`) using a shared adaptive token-bucket pacer
+ * so checking 50–500+ URLs completes smoothly without triggering HTTP 429 bursts.
  */
 class CdxApiClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 12
-                maxRequestsPerHost = 6
+                maxRequests = 8
+                maxRequestsPerHost = 4
             }
         )
-        .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
+        .connectionPool(ConnectionPool(6, 60, TimeUnit.SECONDS))
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -70,6 +72,53 @@ class CdxApiClient {
         Types.newParameterizedType(List::class.java, String::class.java)
     )
     private val cdxAdapter = moshi.adapter<List<List<String>>>(rowListType)
+
+    // Shared adaptive CDX rate-limit gate across concurrent workers
+    private val paceMutex = Mutex()
+    private var nextAllowedRequestAtMs: Long = 0L
+    private var adaptiveSpacingMs: Long = DEFAULT_CDX_SPACING_MS
+    private var consecutiveCleanCount: Int = 0
+
+    private suspend fun awaitRateSlot() {
+        val waitMs = paceMutex.withLock {
+            val now = System.currentTimeMillis()
+            val scheduledAt = maxOf(now, nextAllowedRequestAtMs)
+            nextAllowedRequestAtMs = scheduledAt + adaptiveSpacingMs
+            (scheduledAt - now).coerceAtLeast(0L)
+        }
+        if (waitMs > 0L) {
+            delay(waitMs)
+        }
+    }
+
+    private suspend fun recordRateLimit(retryAfterSeconds: Long?, attempt: Int) {
+        val backoffMs = paceMutex.withLock {
+            consecutiveCleanCount = 0
+            // Automatically widen spacing so we never re-trigger HTTP 429 on subsequent URLs
+            adaptiveSpacingMs = (adaptiveSpacingMs + 450L).coerceAtMost(MAX_CDX_SPACING_MS)
+            val fallbackSec = when (attempt) {
+                1 -> 6L
+                2 -> 14L
+                3 -> 24L
+                else -> 32L
+            }
+            val effectiveSec = (retryAfterSeconds ?: fallbackSec).coerceIn(4L, 45L)
+            val resumeAt = System.currentTimeMillis() + effectiveSec * 1_000L
+            nextAllowedRequestAtMs = maxOf(nextAllowedRequestAtMs, resumeAt)
+            (nextAllowedRequestAtMs - System.currentTimeMillis()).coerceAtLeast(1_000L)
+        }
+        delay(backoffMs)
+    }
+
+    private suspend fun recordCleanSuccess() {
+        paceMutex.withLock {
+            consecutiveCleanCount++
+            if (consecutiveCleanCount >= 12 && adaptiveSpacingMs > DEFAULT_CDX_SPACING_MS) {
+                adaptiveSpacingMs = (adaptiveSpacingMs - 150L).coerceAtLeast(DEFAULT_CDX_SPACING_MS)
+                consecutiveCleanCount = 0
+            }
+        }
+    }
 
     suspend fun lookupSingle(url: String): CdxLookupResult = withContext(Dispatchers.IO) {
         val requestUrl = CDX_ENDPOINT.toHttpUrl()
@@ -90,15 +139,22 @@ class CdxApiClient {
             .build()
 
         var attempt = 0
-        while (attempt < 2) {
+        while (attempt < MAX_CDX_ATTEMPTS) {
             attempt++
+            awaitRateSlot()
             try {
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
-                    if (response.code == 429 && attempt < 2) {
-                        val waitSec = response.header("Retry-After")?.trim()?.toLongOrNull()?.coerceIn(2L, 12L) ?: 4L
-                        delay(waitSec * 1_000L)
-                        return@use
+                    if (response.code == 429 || response.code == 503 || response.code == 502) {
+                        if (attempt < MAX_CDX_ATTEMPTS) {
+                            val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()
+                            recordRateLimit(retryAfter, attempt)
+                            return@use
+                        }
+                        return@withContext CdxLookupResult.Error(
+                            queryUrl = url,
+                            message = "CDX busy (HTTP ${response.code}) after $MAX_CDX_ATTEMPTS retries"
+                        )
                     }
                     if (!response.isSuccessful) {
                         return@withContext CdxLookupResult.Error(
@@ -106,16 +162,17 @@ class CdxApiClient {
                             message = "CDX server returned HTTP ${response.code}"
                         )
                     }
+                    recordCleanSuccess()
                     return@withContext parseCdxJsonResponse(rawBody = body, queryUrl = url)
                 }
             } catch (e: IOException) {
-                if (attempt >= 2) {
+                if (attempt >= MAX_CDX_ATTEMPTS) {
                     return@withContext CdxLookupResult.Error(
                         queryUrl = url,
                         message = "Network error: ${e.localizedMessage ?: "unable to reach CDX server"}"
                     )
                 }
-                delay(1_500L)
+                delay((attempt * 2_000L).coerceAtMost(8_000L))
             }
         }
         CdxLookupResult.Error(queryUrl = url, message = "CDX lookup interrupted")
@@ -123,11 +180,18 @@ class CdxApiClient {
 
     suspend fun lookupBatch(
         urls: List<String>,
-        maxConcurrency: Int = 4,
+        maxConcurrency: Int = 2,
         onProgress: suspend (completed: Int, total: Int, latestResult: CdxLookupResult) -> Unit
     ): List<CdxLookupResult> = coroutineScope {
         if (urls.isEmpty()) return@coroutineScope emptyList()
-        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 6))
+        // Reset gentle adaptive baseline on new batch start
+        paceMutex.withLock {
+            adaptiveSpacingMs = DEFAULT_CDX_SPACING_MS
+            consecutiveCleanCount = 0
+            nextAllowedRequestAtMs = System.currentTimeMillis()
+        }
+
+        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 3))
         var completedCount = 0
         val lock = Any()
 
@@ -155,7 +219,6 @@ class CdxApiClient {
         val rows = runCatching { cdxAdapter.fromJson(trimmed) }.getOrNull()
             ?: return CdxLookupResult.Error(queryUrl, "Unexpected CDX response format")
 
-        // CDX JSON format: row[0] = header ["timestamp","original","statuscode","mimetype"], row[1..] = records
         if (rows.size < 2) {
             return CdxLookupResult.NotArchived(queryUrl)
         }
@@ -202,5 +265,8 @@ class CdxApiClient {
         private const val CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
         private const val WAYBACK_WEB_BASE_URL = "https://web.archive.org/web"
         private const val USER_AGENT = "WaybackBatch-Android/1.0 (CDX)"
+        private const val DEFAULT_CDX_SPACING_MS = 950L
+        private const val MAX_CDX_SPACING_MS = 2_600L
+        private const val MAX_CDX_ATTEMPTS = 5
     }
 }

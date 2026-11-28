@@ -105,6 +105,7 @@ fun ToolsView(
     onOpenCredentials: () -> Unit,
     onCopyUrl: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onCopyJobId: (String) -> Unit = onCopyUrl,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
@@ -196,7 +197,8 @@ fun ToolsView(
                     onLookupManualJob = onLookupManualJob,
                     onOpenCredentials = onOpenCredentials,
                     onCopyUrl = onCopyUrl,
-                    onOpenUrl = onOpenUrl
+                    onOpenUrl = onOpenUrl,
+                    onCopyJobId = onCopyJobId
                 )
             }
         }
@@ -301,7 +303,7 @@ private fun CdxCheckerPanel(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Check if URLs are already archived before spending SPN2 quota.",
+                                text = "Smart anti-429 paced lookup — check huge lists safely before archiving.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -456,6 +458,11 @@ private fun CdxCheckerPanel(
                                         )
                                 )
                             }
+
+                            ActiveCaptureShimmerBar(
+                                accentColor = ext.cyanAccent,
+                                secondaryColor = ext.emeraldAccent
+                            )
 
                             OutlinedButton(
                                 onClick = {
@@ -785,7 +792,8 @@ private fun Spn2ServerPanel(
     onLookupManualJob: () -> Unit,
     onOpenCredentials: () -> Unit,
     onCopyUrl: (String) -> Unit,
-    onOpenUrl: (String) -> Unit
+    onOpenUrl: (String) -> Unit,
+    onCopyJobId: (String) -> Unit
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
@@ -799,14 +807,30 @@ private fun Spn2ServerPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "server_header_card") {
+            val isServerActive = (overview?.userSlots?.processing ?: 0) > 0 || tools.serverIsLoading
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorder)
+                border = BorderStroke(
+                    1.dp,
+                    if (isServerActive) ext.cyanAccent.copy(alpha = 0.42f) else ext.hairlineBorder
+                )
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (isServerActive) {
+                                Modifier.ambientRadialGlow(
+                                    color = ext.cyanAccent,
+                                    alpha = 0.13f,
+                                    centerXFraction = 0.2f,
+                                    centerYFraction = 0.2f
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -1055,7 +1079,8 @@ private fun Spn2ServerPanel(
                         ServerTaskCard(
                             task = manualResult,
                             onCopyUrl = onCopyUrl,
-                            onOpenUrl = onOpenUrl
+                            onOpenUrl = onOpenUrl,
+                            onCopyJobId = onCopyJobId
                         )
                     }
                 }
@@ -1081,7 +1106,8 @@ private fun Spn2ServerPanel(
                 ServerTaskCard(
                     task = task,
                     onCopyUrl = onCopyUrl,
-                    onOpenUrl = onOpenUrl
+                    onOpenUrl = onOpenUrl,
+                    onCopyJobId = onCopyJobId
                 )
             }
         } else if (overview != null && !tools.serverIsLoading) {
@@ -1107,9 +1133,11 @@ private fun Spn2ServerPanel(
 private fun ServerTaskCard(
     task: ServerTaskSnapshot,
     onCopyUrl: (String) -> Unit,
-    onOpenUrl: (String) -> Unit
+    onOpenUrl: (String) -> Unit,
+    onCopyJobId: (String) -> Unit
 ) {
     val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
     val (accent, badge) = when (task.status) {
         "success" -> ext.emeraldAccent to "Completed on Server"
         "error" -> ext.coralError to "Server Error"
@@ -1121,14 +1149,14 @@ private fun ServerTaskCard(
         color = ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
-            color = if (task.status == "pending") ext.cyanAccent.copy(alpha = 0.4f) else ext.hairlineBorder
+            color = if (task.status == "pending") ext.cyanAccent.copy(alpha = 0.45f) else ext.hairlineBorder
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1141,13 +1169,44 @@ private fun ServerTaskCard(
                     fontWeight = FontWeight.SemiBold,
                     color = accent
                 )
-                Text(
-                    text = task.jobId.take(22),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMonoFamily,
-                    color = ext.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCopyJobId(task.jobId)
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    color = ext.surfaceElevated,
+                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.testTag("server_copy_job_${task.jobId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy SPN2 Job ID",
+                            tint = ext.cyanAccent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = task.jobId.take(22),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFamily,
+                            color = ext.cyanAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (task.status == "pending") {
+                ActiveCaptureShimmerBar(
+                    accentColor = ext.cyanAccent,
+                    secondaryColor = ext.emeraldAccent
                 )
             }
 

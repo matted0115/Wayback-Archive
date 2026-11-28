@@ -214,6 +214,12 @@ fun WaybackBatchScreen(
         viewModel.notifyMessage("Copied to clipboard", isSuccess = true)
     }
 
+    val handleCopyJobId: (String) -> Unit = { jobId ->
+        copyToClipboard(context, jobId)
+        val preview = if (jobId.length > 22) "${jobId.take(22)}…" else jobId
+        viewModel.notifyMessage("Copied Job ID: $preview", isSuccess = true)
+    }
+
     val handlePasteClipboard: () -> Unit = {
         val pasted = readFromClipboard(context)
         if (!pasted.isNullOrBlank()) {
@@ -307,6 +313,7 @@ fun WaybackBatchScreen(
                                 onItemClick = viewModel::openItemDetail,
                                 onCopySnapshot = handleCopyUrl,
                                 onOpenSnapshot = handleOpenUrl,
+                                onCopyJobId = handleCopyJobId,
                                 onRetryItem = viewModel::retrySingleItem,
                                 onRemoveItem = viewModel::removeItem,
                                 onInputTextChanged = viewModel::onInputTextChanged,
@@ -349,7 +356,8 @@ fun WaybackBatchScreen(
                                 onRemoveItem = viewModel::removeItem,
                                 onRetryAllFailed = viewModel::retryFailed,
                                 onExportResults = viewModel::openExportSheet,
-                                onOpenCleanSheet = viewModel::openHistoryCleanSheet
+                                onOpenCleanSheet = viewModel::openHistoryCleanSheet,
+                                onCopyJobId = handleCopyJobId
                             )
                         }
 
@@ -379,7 +387,8 @@ fun WaybackBatchScreen(
                                 onLookupManualJob = viewModel::lookupManualServerJob,
                                 onOpenCredentials = viewModel::openCredentialsSheet,
                                 onCopyUrl = handleCopyUrl,
-                                onOpenUrl = handleOpenUrl
+                                onOpenUrl = handleOpenUrl,
+                                onCopyJobId = handleCopyJobId
                             )
                         }
                     }
@@ -399,7 +408,8 @@ fun WaybackBatchScreen(
             onCopyUrl = handleCopyUrl,
             onOpenUrl = handleOpenUrl,
             onRetryItem = viewModel::retrySingleItem,
-            onRemoveItem = viewModel::removeItem
+            onRemoveItem = viewModel::removeItem,
+            onCopyJobId = handleCopyJobId
         )
     }
 
@@ -422,6 +432,7 @@ fun WaybackBatchScreen(
             onCooldownChanged = viewModel::setCooldownSeconds,
             onConcurrencyChanged = viewModel::setMaxConcurrency,
             onApplySpeedPreset = viewModel::applySpeedPreset,
+            onSmartAutoPaceChanged = viewModel::setSmartAutoPace,
             onStripTrackingParamsChanged = viewModel::setStripTrackingParams,
             onCaptureOutlinksChanged = viewModel::setCaptureOutlinks,
             onSkipFirstArchiveChanged = viewModel::setSkipFirstArchive,
@@ -510,6 +521,7 @@ private fun ArchiveWorkspaceView(
     onItemClick: (Long) -> Unit,
     onCopySnapshot: (String) -> Unit,
     onOpenSnapshot: (String) -> Unit,
+    onCopyJobId: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
     onInputTextChanged: (String) -> Unit,
@@ -565,6 +577,7 @@ private fun ArchiveWorkspaceView(
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
                             onRemoveItem = onRemoveItem,
+                            onCopyJobId = onCopyJobId,
                             activeWorkStatus = uiState.workStatus,
                             modifier = Modifier.animateItem(
                                 placementSpec = spring(

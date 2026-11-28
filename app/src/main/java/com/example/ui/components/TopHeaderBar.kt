@@ -65,9 +65,11 @@ import com.example.R
 import com.example.ui.AppTab
 import com.example.ui.HistoryFilter
 import com.example.ui.MainUiState
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WaybackTheme
 import com.example.worker.BatchArchiveWorker
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 @Composable
 fun TopHeaderBar(
@@ -354,7 +356,7 @@ private fun BatchProgressSummaryCard(
         uiState.workStatus.isEnqueued || phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ->
             "Offline · auto-resumes when connected"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
-            "Rate limit backoff · ${liveRemainingSeconds}s"
+            "Adaptive cooldown · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
             "Checking SPN2 slot · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RETRYING && liveRemainingSeconds > 0 ->
@@ -376,93 +378,176 @@ private fun BatchProgressSummaryCard(
             uiState.workStatus.statusDetail
         uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · ${uiState.queuedCount} queued"
         uiState.totalCount > 0 && !uiState.hasPendingWork -> "All ${uiState.totalCount} processed"
-        else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"
+        else -> "${uiState.queuedCount} queued · ${if (uiState.settings.smartAutoPace) "Auto " else ""}${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"
+    }
+
+    val indicatorColor = when {
+        isWarningPhase && uiState.isBatchActive -> ext.amberAccent
+        uiState.isBatchActive -> ext.cyanAccent
+        uiState.settings.isPaused && uiState.hasPendingWork -> ext.amberAccent
+        uiState.totalCount > 0 && !uiState.hasPendingWork -> ext.emeraldAccent
+        else -> ext.queuedSlate
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isWarningPhase && uiState.isBatchActive) {
-                ext.amberAccent.copy(alpha = 0.4f)
-            } else {
-                ext.hairlineBorder
+            color = when {
+                isWarningPhase && uiState.isBatchActive -> ext.amberAccent.copy(alpha = 0.45f)
+                uiState.isBatchActive -> ext.cyanAccent.copy(alpha = 0.42f)
+                else -> ext.hairlineBorder
             }
         )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (uiState.isBatchActive) {
+                        Modifier.ambientRadialGlow(
+                            color = indicatorColor,
+                            alpha = 0.14f,
+                            centerXFraction = 0.12f,
+                            centerYFraction = 0.3f
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                ArchiveTelemetryRing(
+                    progress = animatedProgress,
+                    percentText = "${uiState.progressPercent}%",
+                    isActive = uiState.isBatchActive,
+                    isWarning = isWarningPhase,
+                    size = 54.dp
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    val indicatorColor = when {
-                        isWarningPhase && uiState.isBatchActive -> ext.amberAccent
-                        uiState.isBatchActive -> ext.cyanAccent
-                        uiState.settings.isPaused && uiState.hasPendingWork -> ext.amberAccent
-                        uiState.totalCount > 0 && !uiState.hasPendingWork -> ext.emeraldAccent
-                        else -> ext.queuedSlate
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .alpha(if (uiState.isBatchActive) pulseAlpha else 1f)
+                                    .clip(CircleShape)
+                                    .background(indicatorColor)
+                            )
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isWarningPhase && uiState.isBatchActive) {
+                                    ext.amberAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Text(
+                            text = "${uiState.resolvedCount}/${uiState.totalCount}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = ext.cyanAccent
+                        )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .alpha(if (uiState.isBatchActive) pulseAlpha else 1f)
-                            .clip(CircleShape)
-                            .background(indicatorColor)
-                    )
+                    // Live telemetry badges: throughput (urls/min) + adaptive pace
+                    if (uiState.workStatus.isRunning) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val rate = uiState.workStatus.urlsPerMinute
+                            if (rate > 0.1f) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = ext.emeraldContainer,
+                                    border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.1f", rate)}/min",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = ext.emeraldAccent,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            val paceMs = uiState.workStatus.effectivePaceMs
+                            if (paceMs > 0L) {
+                                val paceLabel = String.format(Locale.US, "%.1fs", paceMs / 1000.0)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = ext.cyanContainer,
+                                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = if (uiState.settings.smartAutoPace) "Auto $paceLabel" else "Pace $paceLabel",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = ext.cyanAccent,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isWarningPhase && uiState.isBatchActive) {
-                            ext.amberAccent
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Text(
-                    text = "${uiState.resolvedCount}/${uiState.totalCount}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ext.cyanAccent
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(ext.surfaceElevated)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedProgress)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(ext.cyanAccent, ext.emeraldAccent)
-                            )
+                    if (uiState.isBatchActive) {
+                        ActiveCaptureShimmerBar(
+                            accentColor = indicatorColor,
+                            secondaryColor = ext.emeraldAccent
                         )
-                )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(ext.surfaceElevated)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(animatedProgress)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(ext.cyanAccent, ext.emeraldAccent)
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                }
             }
 
             Row(

@@ -42,6 +42,9 @@ interface ArchiveItemDao {
     @Query("SELECT COUNT(*) FROM archive_items WHERE status = :status")
     suspend fun countByStatus(status: ArchiveStatus): Int
 
+    @Query("SELECT EXISTS(SELECT 1 FROM archive_items WHERE id = :id)")
+    suspend fun existsById(id: Long): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(items: List<ArchiveItemEntity>): List<Long>
 
@@ -182,18 +185,8 @@ interface ArchiveItemDao {
     @Query("DELETE FROM archive_items WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query(
-        """
-        DELETE FROM archive_items
-        WHERE id IN (:ids)
-          AND status NOT IN (:submitting, :processing)
-        """
-    )
-    suspend fun deleteByIdsSafe(
-        ids: List<Long>,
-        submitting: ArchiveStatus = ArchiveStatus.SUBMITTING,
-        processing: ArchiveStatus = ArchiveStatus.PROCESSING
-    ): Int
+    @Query("DELETE FROM archive_items WHERE id IN (:ids)")
+    suspend fun deleteByIdsSafe(ids: List<Long>): Int
 
     @Query("DELETE FROM archive_items WHERE status = :status")
     suspend fun deleteByStatus(status: ArchiveStatus): Int

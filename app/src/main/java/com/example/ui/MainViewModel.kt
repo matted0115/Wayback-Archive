@@ -261,9 +261,7 @@ class MainViewModel(
             )
             .toList()
 
-        val validSelectableIds = items
-            .filter { it.status != ArchiveStatus.SUBMITTING && it.status != ArchiveStatus.PROCESSING }
-            .mapTo(HashSet()) { it.id }
+        val validSelectableIds = items.mapTo(HashSet()) { it.id }
         val sanitizedSelection = editor.selectedHistoryIds.intersect(validSelectableIds)
 
         val now = System.currentTimeMillis()
@@ -479,7 +477,7 @@ class MainViewModel(
                 val collected = ArrayList<CdxLookupResult>(urls.size)
                 val finalResults = cdxApiClient.lookupBatch(
                     urls = urls,
-                    maxConcurrency = 4
+                    maxConcurrency = 2
                 ) { completed, total, latest ->
                     val snapshot = synchronized(resultsLock) {
                         collected.add(latest)
@@ -695,11 +693,7 @@ class MainViewModel(
     }
 
     fun toggleHistorySelection(itemId: Long) {
-        val target = uiState.value.allItems.firstOrNull { it.id == itemId } ?: return
-        if (target.status == ArchiveStatus.SUBMITTING || target.status == ArchiveStatus.PROCESSING) {
-            notifyMessage("Active captures cannot be deleted while running.")
-            return
-        }
+        if (uiState.value.allItems.none { it.id == itemId }) return
         localState.update { state ->
             val updated = if (itemId in state.selectedHistoryIds) {
                 state.selectedHistoryIds - itemId
@@ -714,9 +708,7 @@ class MainViewModel(
     }
 
     fun selectAllVisibleHistory() {
-        val visibleSelectable = uiState.value.historyItems
-            .filter { it.status != ArchiveStatus.SUBMITTING && it.status != ArchiveStatus.PROCESSING }
-            .mapTo(HashSet()) { it.id }
+        val visibleSelectable = uiState.value.historyItems.mapTo(HashSet()) { it.id }
 
         localState.update { state ->
             val allAlreadySelected = visibleSelectable.isNotEmpty() &&
@@ -1142,9 +1134,15 @@ class MainViewModel(
         }
     }
 
-    fun applySpeedPreset(cooldownSeconds: Int, maxConcurrency: Int) {
+    fun applySpeedPreset(cooldownSeconds: Int, maxConcurrency: Int, smartAutoPace: Boolean = true) {
         viewModelScope.launch {
-            settingsStore.setSpeedPreset(cooldownSeconds, maxConcurrency)
+            settingsStore.setSpeedPreset(cooldownSeconds, maxConcurrency, smartAutoPace)
+        }
+    }
+
+    fun setSmartAutoPace(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setSmartAutoPace(enabled)
         }
     }
 
