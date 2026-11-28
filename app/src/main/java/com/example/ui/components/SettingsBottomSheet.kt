@@ -51,6 +51,8 @@ fun SettingsBottomSheet(
     settings: BatchSettings,
     onDismiss: () -> Unit,
     onCooldownChanged: (Int) -> Unit,
+    onConcurrencyChanged: (Int) -> Unit,
+    onApplySpeedPreset: (cooldownSeconds: Int, maxConcurrency: Int) -> Unit,
     onStripTrackingParamsChanged: (Boolean) -> Unit,
     onCaptureOutlinksChanged: (Boolean) -> Unit,
     onSkipFirstArchiveChanged: (Boolean) -> Unit
@@ -103,40 +105,14 @@ fun SettingsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Linked pages, safe URL cleaning & cooldown",
+                        text = "Speed pipeline, outlinks & safe URL cleaning",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // 1. Archive Linked Pages / Websites Inside URL (capture_outlinks)
-            OptionToggleCard(
-                title = "Archive Linked Pages & Websites",
-                subtitle = "Also archive outgoing links and websites contained inside each submitted webpage (capture_outlinks=1).",
-                paramTag = if (settings.captureOutlinks) "Enabled · Archiving page + outlinks" else "Off · Only submitted URLs archived",
-                checked = settings.captureOutlinks,
-                onCheckedChange = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCaptureOutlinksChanged(it)
-                },
-                testTag = "toggle_capture_outlinks"
-            )
-
-            // 2. Safe Optional Tracking Parameter Cleaner (Bengali / Unicode / Numeric-ID safe!)
-            OptionToggleCard(
-                title = "Remove Tracking Parameters",
-                subtitle = "Optional (off by default). Safely strips known ad/analytics query keys (utm_*, fbclid, gclid, etc.) without touching Bengali/Unicode paths, percent-encoding, or numeric IDs.",
-                paramTag = if (settings.stripTrackingParams) "Active · Safe query-only cleaning" else "Off · Exact user URLs archived untouched",
-                checked = settings.stripTrackingParams,
-                onCheckedChange = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onStripTrackingParamsChanged(it)
-                },
-                testTag = "toggle_strip_tracking"
-            )
-
-            // 3. Cooldown Slider Card (10s - 60s)
+            // 1. Speed & Pipeline Concurrency Card
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ext.surfaceElevated,
@@ -146,8 +122,117 @@ fun SettingsBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Text(
+                        text = "Archiving Speed Preset",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpeedPresetPill(
+                            title = "Turbo",
+                            subtitle = "4s · 3 lanes",
+                            selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 3,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sliderValue = 4
+                                onApplySpeedPreset(4, 3)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preset_turbo")
+                        )
+                        SpeedPresetPill(
+                            title = "Balanced",
+                            subtitle = "8s · 2 lanes",
+                            selected = settings.cooldownSeconds == 8 && settings.maxConcurrency == 2,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sliderValue = 8
+                                onApplySpeedPreset(8, 2)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preset_balanced")
+                        )
+                        SpeedPresetPill(
+                            title = "Gentle",
+                            subtitle = "15s · 1 lane",
+                            selected = settings.cooldownSeconds == 15 && settings.maxConcurrency == 1,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sliderValue = 15
+                                onApplySpeedPreset(15, 1)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preset_gentle")
+                        )
+                    }
+
+                    // Concurrent Lanes selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Concurrent Pipeline Lanes",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Archives multiple URLs simultaneously and auto-throttles if SPN2 is busy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(1, 2, 3).forEach { lane ->
+                            val selected = settings.maxConcurrency == lane
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onConcurrencyChanged(lane)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("concurrency_lane_$lane"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) ext.cyanContainer else ext.surfaceObsidian,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (selected) ext.cyanAccent.copy(alpha = 0.65f) else ext.hairlineBorder
+                                )
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "${lane}x Parallel",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Submission Pacing Slider (4s - 60s)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,7 +259,7 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Wait between submissions to avoid HTTP 429 rate limits. Runs in low-power background suspension with automatic backoff.",
+                        text = "Minimum gap between new URL submissions (measured from last submit, so slow captures never add extra wait).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -210,12 +295,12 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "10s (Fast)",
+                            text = "4s (Fast)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.textMuted
                         )
                         Text(
-                            text = "15s (Default)",
+                            text = "8s (Default)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
                         )
@@ -227,6 +312,32 @@ fun SettingsBottomSheet(
                     }
                 }
             }
+
+            // 2. Archive Linked Pages / Websites Inside URL (capture_outlinks)
+            OptionToggleCard(
+                title = "Archive Linked Pages & Websites",
+                subtitle = "Also archive outgoing links contained inside each submitted webpage (capture_outlinks=1). Automatically uses 1 lane to protect slots.",
+                paramTag = if (settings.captureOutlinks) "Enabled · Archiving page + outlinks" else "Off · Only submitted URLs archived",
+                checked = settings.captureOutlinks,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCaptureOutlinksChanged(it)
+                },
+                testTag = "toggle_capture_outlinks"
+            )
+
+            // 3. Safe Optional Tracking Parameter Cleaner (Bengali / Unicode / Numeric-ID safe!)
+            OptionToggleCard(
+                title = "Remove Tracking Parameters",
+                subtitle = "Optional (off by default). Safely strips known ad/analytics query keys (utm_*, fbclid, gclid, etc.) without touching Bengali/Unicode paths, percent-encoding, or numeric IDs.",
+                paramTag = if (settings.stripTrackingParams) "Active · Safe query-only cleaning" else "Off · Exact user URLs archived untouched",
+                checked = settings.stripTrackingParams,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onStripTrackingParamsChanged(it)
+                },
+                testTag = "toggle_strip_tracking"
+            )
 
             // 4. Skip First Archive Check
             OptionToggleCard(
@@ -242,6 +353,45 @@ fun SettingsBottomSheet(
             )
 
             Spacer(modifier = Modifier.height(2.dp))
+        }
+    }
+}
+
+@Composable
+private fun SpeedPresetPill(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(54.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) ext.cyanContainer else ext.surfaceObsidian,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) ext.cyanAccent.copy(alpha = 0.7f) else ext.hairlineBorder
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) ext.cyanAccent.copy(alpha = 0.85f) else ext.textMuted
+            )
         }
     }
 }

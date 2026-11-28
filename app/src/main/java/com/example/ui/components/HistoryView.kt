@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -9,6 +11,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -30,16 +37,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -79,14 +90,20 @@ fun HistoryView(
     onSelectFilter: (HistoryFilter) -> Unit,
     onSearchChanged: (String) -> Unit,
     onItemClick: (Long) -> Unit,
+    onItemLongPress: (Long) -> Unit,
+    onToggleSelection: (Long) -> Unit,
+    onEnterSelectionMode: () -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onSelectOlder: () -> Unit,
+    onExitSelectionMode: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onCopySnapshot: (String) -> Unit,
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
     onRetryAllFailed: () -> Unit,
     onExportResults: () -> Unit,
-    onClearCompleted: () -> Unit,
-    onRequestClearAll: () -> Unit,
+    onOpenCleanSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
@@ -98,8 +115,26 @@ fun HistoryView(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Live detailed batch status & progress banner (shows exactly what is happening)
-        if (uiState.totalCount > 0) {
+        // Contextual Multi-Select Header Bar when selecting items for bulk deletion
+        AnimatedVisibility(
+            visible = uiState.isHistorySelectionMode,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            SelectionContextBar(
+                selectedCount = uiState.selectedHistoryIds.size,
+                onSelectAllVisible = onSelectAllVisible,
+                onSelectOlder = onSelectOlder,
+                onExitSelectionMode = onExitSelectionMode
+            )
+        }
+
+        // Live detailed batch status & progress banner (hidden while selecting to keep list spacious)
+        AnimatedVisibility(
+            visible = uiState.totalCount > 0 && !uiState.isHistorySelectionMode,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
             HistoryLiveOverviewCard(uiState = uiState)
         }
 
@@ -109,7 +144,7 @@ fun HistoryView(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             HistoryStatTile(
-                label = "Working",
+                label = "Active",
                 count = uiState.workingCount,
                 accent = ext.cyanAccent,
                 selected = uiState.historyFilter == HistoryFilter.WORKING,
@@ -261,7 +296,7 @@ fun HistoryView(
                 )
             )
 
-            // Filter Pills (44dp comfortable thumb height)
+            // Filter Pills (40dp comfortable thumb height)
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -297,7 +332,7 @@ fun HistoryView(
                 }
             }
 
-            // Detailed History List (tap any card to inspect full untruncated details)
+            // Detailed History List (tap to inspect, long-press to multi-select)
             if (uiState.historyItems.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -328,11 +363,27 @@ fun HistoryView(
                         items = uiState.historyItems,
                         key = { it.id }
                     ) { item ->
+                        val isSelected = item.id in uiState.selectedHistoryIds
                         ArchiveQueueCard(
                             item = item,
                             position = uiState.itemPositions[item.id] ?: 0,
                             totalCount = uiState.totalCount,
-                            onCardClick = { onItemClick(item.id) },
+                            onCardClick = {
+                                if (uiState.isHistorySelectionMode) {
+                                    onToggleSelection(item.id)
+                                } else {
+                                    onItemClick(item.id)
+                                }
+                            },
+                            onCardLongPress = {
+                                if (uiState.isHistorySelectionMode) {
+                                    onToggleSelection(item.id)
+                                } else {
+                                    onItemLongPress(item.id)
+                                }
+                            },
+                            selectionMode = uiState.isHistorySelectionMode,
+                            isSelected = isSelected,
                             onCopySnapshot = onCopySnapshot,
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
@@ -350,66 +401,238 @@ fun HistoryView(
                 }
             }
 
-            // Thumb-friendly History action bar
+            // Thumb-friendly History bottom bar: switches cleanly between Selection Delete & Standard Actions
+            AnimatedContent(
+                targetState = uiState.isHistorySelectionMode,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                label = "history_bottom_actions"
+            ) { selecting ->
+                if (selecting) {
+                    val count = uiState.selectedHistoryIds.size
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExitSelectionMode()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("history_cancel_select_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDeleteSelected()
+                            },
+                            enabled = count > 0,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("history_delete_selected_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.coralError,
+                                contentColor = Color.White,
+                                disabledContainerColor = ext.surfaceElevated,
+                                disabledContentColor = ext.textMuted
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (count > 0) "Delete $count Selected" else "Tap Items to Select",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HistoryUtilityChip(
+                            icon = Icons.Rounded.FileDownload,
+                            label = stringResource(R.string.export_results_action),
+                            accent = ext.cyanAccent,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExportResults()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("history_export_button")
+                        )
+
+                        if (uiState.failedCount > 0) {
+                            HistoryUtilityChip(
+                                icon = Icons.Rounded.Refresh,
+                                label = "Retry (${uiState.failedCount})",
+                                accent = ext.amberAccent,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onRetryAllFailed()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("history_retry_failed_button")
+                            )
+                        } else {
+                            HistoryUtilityChip(
+                                icon = Icons.Rounded.CheckBox,
+                                label = "Select",
+                                accent = MaterialTheme.colorScheme.onSurface,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onEnterSelectionMode()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("history_select_mode_button")
+                            )
+                        }
+
+                        HistoryUtilityChip(
+                            icon = Icons.Rounded.CleaningServices,
+                            label = "Clean",
+                            accent = ext.coralError,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenCleanSheet()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("history_clean_sheet_button")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionContextBar(
+    selectedCount: Int,
+    onSelectAllVisible: () -> Unit,
+    onSelectOlder: () -> Unit,
+    onExitSelectionMode: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_selection_context_bar"),
+        shape = RoundedCornerShape(16.dp),
+        color = ext.cyanContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.5f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$selectedCount selected",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = ext.cyanAccent
+            )
+
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                HistoryUtilityChip(
-                    icon = Icons.Rounded.FileDownload,
-                    label = stringResource(R.string.export_results_action),
-                    accent = ext.cyanAccent,
+                Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onExportResults()
+                        onSelectOlder()
                     },
+                    shape = CircleShape,
+                    color = ext.surfaceObsidian,
+                    border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("history_export_button")
-                )
-
-                if (uiState.failedCount > 0) {
-                    HistoryUtilityChip(
-                        icon = Icons.Rounded.Refresh,
-                        label = "Retry (${uiState.failedCount})",
-                        accent = ext.amberAccent,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onRetryAllFailed()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("history_retry_failed_button")
-                    )
-                } else if (uiState.archivedCount > 0) {
-                    HistoryUtilityChip(
-                        icon = Icons.Rounded.DeleteSweep,
-                        label = stringResource(R.string.clear_completed_action),
-                        accent = MaterialTheme.colorScheme.onSurface,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onClearCompleted()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("history_clear_done_button")
-                    )
+                        .height(34.dp)
+                        .testTag("select_older_chip")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Older",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ext.amberAccent
+                        )
+                    }
                 }
 
-                HistoryUtilityChip(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = stringResource(R.string.clear_all_history_action),
-                    accent = ext.coralError,
+                Surface(
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onRequestClearAll()
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAllVisible()
                     },
+                    shape = CircleShape,
+                    color = ext.surfaceObsidian,
+                    border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("history_clear_all_button")
-                )
+                        .height(34.dp)
+                        .testTag("select_all_visible_chip")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "All",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onExitSelectionMode()
+                    },
+                    shape = CircleShape,
+                    color = ext.surfaceObsidian,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Exit selection",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -489,16 +712,21 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
             "Rate limit backoff · ${liveRemainingSeconds}s remaining"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
-            "SPN2 slots busy · waiting ${liveRemainingSeconds}s"
+            "Checking SPN2 slot · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RETRYING && liveRemainingSeconds > 0 ->
             "Auto-retrying #${uiState.workStatus.currentIndex}/${uiState.totalCount} in ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
-            "Cooldown · ${liveRemainingSeconds}s until #${uiState.workStatus.currentIndex} of ${uiState.totalCount}"
+            "Next link in ${liveRemainingSeconds}s · #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
+            val activeJobs = uiState.workStatus.activeJobCount.coerceAtLeast(1)
             val embeds = uiState.workStatus.embedsCaptured
-            val resPart = if (embeds > 0) " · $embeds resources" else ""
+            val resPart = if (embeds > 0) " · $embeds res" else ""
             val elapsedPart = if (liveElapsedSeconds > 0) " · ${liveElapsedSeconds}s" else ""
-            "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
+            if (activeJobs > 1) {
+                "Capturing $activeJobs parallel$elapsedPart$resPart"
+            } else {
+                "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
+            }
         }
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail

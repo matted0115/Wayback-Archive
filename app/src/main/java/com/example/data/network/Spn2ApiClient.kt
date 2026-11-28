@@ -251,6 +251,9 @@ class Spn2ApiClient {
 
         if (captureOutlinks) {
             formBuilder.add("capture_outlinks", "1")
+        } else {
+            // Prevents slow third-party JS analytics from holding SPN2 slots open for 30+ seconds
+            formBuilder.add("js_behavior_timeout", "5")
         }
         if (skipFirstArchive) {
             formBuilder.add("skip_first_archive", "1")

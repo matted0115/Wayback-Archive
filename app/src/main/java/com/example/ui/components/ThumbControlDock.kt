@@ -311,9 +311,10 @@ fun ThumbControlDock(
                         .testTag("import_file_button")
                 )
 
+                val effectiveLanes = if (uiState.settings.captureOutlinks) 1 else uiState.settings.maxConcurrency
                 DockActionChip(
                     icon = Icons.Rounded.Tune,
-                    label = "Options · ${uiState.settings.cooldownSeconds}s",
+                    label = "${uiState.settings.cooldownSeconds}s · ${effectiveLanes}x",
                     accentColor = ext.cyanAccent,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

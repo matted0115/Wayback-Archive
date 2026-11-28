@@ -33,16 +33,22 @@ class BatchArchiveWorker(
     private val container
         get() = (applicationContext as WaybackBatchApplication).container
 
-    private sealed interface PollOutcome {
-        data object Completed : PollOutcome
-        data object StoppedOrPaused : PollOutcome
-        data class RetryRequested(val reason: String) : PollOutcome
-    }
+    private data class ActiveJob(
+        val itemId: Long,
+        val originalUrl: String,
+        val jobId: String,
+        val startedAtMs: Long,
+        val attemptNumber: Int,
+        var nextPollAtMs: Long,
+        var embedsCaptured: Int = 0,
+        var consecutiveTransientErrors: Int = 0,
+        var pollRateLimits: Int = 0
+    )
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         return createForegroundInfo(
             title = "Wayback Batch",
-            subtitle = "Preparing SPN2 archive queue…",
+            subtitle = "Preparing SPN2 archive pipeline…",
             completed = 0,
             total = 0,
             indeterminate = true
@@ -67,10 +73,21 @@ class BatchArchiveWorker(
         // Recover any interrupted in-flight items cleanly back to QUEUED (preserving fresh jobIds!)
         repository.resetInFlightToQueued()
 
-        var processedInSession = 0
-        var consecutiveRateLimits = 0
-        var consecutiveSessionLimits = 0
+        val activeJobs = mutableListOf<ActiveJob>()
         val retryAttemptsByItem = mutableMapOf<Long, Int>()
+        val itemNotBeforeMs = mutableMapOf<Long, Long>()
+
+        var lastSubmitAtMs = 0L
+        var nextAllowedSubmitAtMs = 0L
+        var cachedAvailableSlots: Int? = null
+        var slotCheckedAtMs = 0L
+        var consecutiveSlotWaits = 0
+        var consecutiveRateLimits = 0
+        var consecutiveSuccessesSinceThrottle = 0
+        var dynamicConcurrencyCap = settingsStore.current().maxConcurrency
+
+        var lastNotifSignature = ""
+        var lastNotifTimeMs = 0L
 
         try {
             val initialTotal = repository.countAll()
@@ -80,22 +97,48 @@ class BatchArchiveWorker(
             setForeground(
                 createForegroundInfo(
                     title = "Archiving ${min(initialDone + 1, initialTotal.coerceAtLeast(1))} of $initialTotal…",
-                    subtitle = "Running in background · SPN2",
+                    subtitle = "Smart SPN2 pipeline active",
                     completed = initialDone,
                     total = initialTotal,
                     indeterminate = initialTotal == 0
                 )
             )
 
+            // Resume any fresh interrupted SPN2 jobs immediately without submitting duplicates
+            val initialQueued = repository.getQueuedBatch(limit = 10)
+            val bootNow = System.currentTimeMillis()
+            val initialCap = settingsStore.current().maxConcurrency
+            for (candidate in initialQueued) {
+                if (activeJobs.size >= initialCap) break
+                val existingJobId = candidate.jobId?.takeIf { it.isNotBlank() } ?: continue
+                val ageMs = bootNow - candidate.updatedAt
+                if (ageMs in 0L..RESUMABLE_JOB_MAX_AGE_MS) {
+                    repository.markProcessing(candidate.id, existingJobId)
+                    activeJobs.add(
+                        ActiveJob(
+                            itemId = candidate.id,
+                            originalUrl = candidate.originalUrl,
+                            jobId = existingJobId,
+                            startedAtMs = candidate.updatedAt,
+                            attemptNumber = 1,
+                            nextPollAtMs = bootNow + 1_000L
+                        )
+                    )
+                }
+            }
+
             while (!isStopped) {
-                val currentSettings = settingsStore.current()
-                if (currentSettings.isPaused) {
+                val activeSettings = settingsStore.current()
+                if (activeSettings.isPaused) {
+                    activeJobs.forEach { repository.preserveJobAndRequeue(it.itemId) }
+                    val doneNow = repository.countByStatus(ArchiveStatus.ARCHIVED) +
+                        repository.countByStatus(ArchiveStatus.FAILED)
                     emitProgress(
                         phase = PHASE_PAUSED,
                         currentUrl = "",
                         currentIndex = 0,
-                        completed = repository.countByStatus(ArchiveStatus.ARCHIVED) +
-                            repository.countByStatus(ArchiveStatus.FAILED),
+                        activeJobCount = 0,
+                        completed = doneNow,
                         total = repository.countAll(),
                         cooldownUntilMs = 0L,
                         processingStartedMs = 0L,
@@ -105,259 +148,462 @@ class BatchArchiveWorker(
                     return Result.success()
                 }
 
-                val nextItem = repository.getNextQueued() ?: break
+                // Respect user setting changes dynamically mid-batch
+                if (dynamicConcurrencyCap > activeSettings.maxConcurrency) {
+                    dynamicConcurrencyCap = activeSettings.maxConcurrency
+                }
+                val desiredConcurrency = if (activeSettings.captureOutlinks) {
+                    1
+                } else {
+                    min(activeSettings.maxConcurrency, dynamicConcurrencyCap).coerceAtLeast(1)
+                }
+
+                // ------------------------------------------------------------------
+                // PHASE 1: Poll all due in-flight SPN2 jobs
+                // ------------------------------------------------------------------
+                val pollNow = System.currentTimeMillis()
+                val jobsIterator = activeJobs.iterator()
+                while (jobsIterator.hasNext() && !isStopped) {
+                    val job = jobsIterator.next()
+                    if (pollNow < job.nextPollAtMs) continue
+
+                    // Check 5-minute capture timeout with Wayback Availability recovery
+                    if (pollNow - job.startedAtMs >= MAX_POLL_DURATION_MS) {
+                        val recovered = apiClient.checkRecentWaybackSnapshot(
+                            url = job.originalUrl,
+                            minTimestampUtcMs = job.startedAtMs - SNAPSHOT_CLOCK_SKEW_MS
+                        )
+                        jobsIterator.remove()
+                        cachedAvailableSlots = null
+                        if (recovered != null) {
+                            retryAttemptsByItem.remove(job.itemId)
+                            itemNotBeforeMs.remove(job.itemId)
+                            repository.markArchived(job.itemId, recovered.snapshotUrl, recovered.timestamp)
+                        } else {
+                            scheduleItemRetryOrFail(
+                                itemId = job.itemId,
+                                reason = "Timed out waiting for SPN2 snapshot after 5 min (${job.jobId})",
+                                retryAttemptsByItem = retryAttemptsByItem,
+                                itemNotBeforeMs = itemNotBeforeMs
+                            )
+                        }
+                        continue
+                    }
+
+                    when (
+                        val pollResult = apiClient.pollJobStatus(
+                            jobId = job.jobId,
+                            originalUrl = job.originalUrl,
+                            credentials = credentialsStore.current()
+                        )
+                    ) {
+                        is Spn2PollResult.Pending -> {
+                            job.consecutiveTransientErrors = 0
+                            job.pollRateLimits = 0
+                            job.embedsCaptured = pollResult.embedsCount + pollResult.outlinksCount
+                            val elapsed = System.currentTimeMillis() - job.startedAtMs
+                            val interval = if (elapsed < FAST_POLL_WINDOW_MS) {
+                                FAST_POLL_INTERVAL_MS
+                            } else {
+                                STEADY_POLL_INTERVAL_MS
+                            }
+                            job.nextPollAtMs = System.currentTimeMillis() + interval
+                        }
+
+                        is Spn2PollResult.Success -> {
+                            jobsIterator.remove()
+                            retryAttemptsByItem.remove(job.itemId)
+                            itemNotBeforeMs.remove(job.itemId)
+                            repository.markArchived(
+                                id = job.itemId,
+                                snapshotUrl = pollResult.snapshotUrl,
+                                timestamp = pollResult.timestamp
+                            )
+                            consecutiveRateLimits = 0
+                            consecutiveSlotWaits = 0
+                            cachedAvailableSlots = null
+                            // Smoothly restore pipeline concurrency after consecutive clean completions
+                            consecutiveSuccessesSinceThrottle++
+                            if (dynamicConcurrencyCap < activeSettings.maxConcurrency &&
+                                consecutiveSuccessesSinceThrottle >= 2
+                            ) {
+                                dynamicConcurrencyCap = min(
+                                    dynamicConcurrencyCap + 1,
+                                    activeSettings.maxConcurrency
+                                )
+                                consecutiveSuccessesSinceThrottle = 0
+                            }
+                        }
+
+                        is Spn2PollResult.RateLimited -> {
+                            job.pollRateLimits++
+                            dynamicConcurrencyCap = 1
+                            consecutiveSuccessesSinceThrottle = 0
+                            val backoffSec = min(
+                                (pollResult.retryAfterSeconds ?: 8) *
+                                    2.0.pow((job.pollRateLimits - 1).coerceAtMost(3)).toInt(),
+                                60
+                            )
+                            val resumeAt = System.currentTimeMillis() + backoffSec * 1_000L
+                            job.nextPollAtMs = resumeAt
+                            nextAllowedSubmitAtMs = maxOf(nextAllowedSubmitAtMs, resumeAt)
+                        }
+
+                        is Spn2PollResult.TransientFailure -> {
+                            job.consecutiveTransientErrors++
+                            if (job.consecutiveTransientErrors >= MAX_CONSECUTIVE_POLL_TRANSIENT) {
+                                val recovered = apiClient.checkRecentWaybackSnapshot(
+                                    url = job.originalUrl,
+                                    minTimestampUtcMs = job.startedAtMs - SNAPSHOT_CLOCK_SKEW_MS
+                                )
+                                jobsIterator.remove()
+                                cachedAvailableSlots = null
+                                if (recovered != null) {
+                                    retryAttemptsByItem.remove(job.itemId)
+                                    itemNotBeforeMs.remove(job.itemId)
+                                    repository.markArchived(job.itemId, recovered.snapshotUrl, recovered.timestamp)
+                                } else {
+                                    scheduleItemRetryOrFail(
+                                        itemId = job.itemId,
+                                        reason = pollResult.message,
+                                        retryAttemptsByItem = retryAttemptsByItem,
+                                        itemNotBeforeMs = itemNotBeforeMs
+                                    )
+                                }
+                            } else {
+                                job.nextPollAtMs = System.currentTimeMillis() + TRANSIENT_POLL_RETRY_DELAY_MS
+                            }
+                        }
+
+                        is Spn2PollResult.RetryableJobError -> {
+                            val recovered = apiClient.checkRecentWaybackSnapshot(
+                                url = job.originalUrl,
+                                minTimestampUtcMs = job.startedAtMs - SNAPSHOT_CLOCK_SKEW_MS
+                            )
+                            jobsIterator.remove()
+                            cachedAvailableSlots = null
+                            if (recovered != null) {
+                                retryAttemptsByItem.remove(job.itemId)
+                                itemNotBeforeMs.remove(job.itemId)
+                                repository.markArchived(job.itemId, recovered.snapshotUrl, recovered.timestamp)
+                            } else {
+                                scheduleItemRetryOrFail(
+                                    itemId = job.itemId,
+                                    reason = pollResult.message,
+                                    retryAttemptsByItem = retryAttemptsByItem,
+                                    itemNotBeforeMs = itemNotBeforeMs
+                                )
+                            }
+                        }
+
+                        is Spn2PollResult.PermanentError -> {
+                            jobsIterator.remove()
+                            retryAttemptsByItem.remove(job.itemId)
+                            itemNotBeforeMs.remove(job.itemId)
+                            cachedAvailableSlots = null
+                            repository.markFailed(job.itemId, pollResult.message)
+                        }
+                    }
+                }
+
+                if (isStopped || settingsStore.current().isPaused) continue
+
+                // ------------------------------------------------------------------
+                // PHASE 2: Submit next queued URL if a pipeline lane & interval are ready
+                // ------------------------------------------------------------------
+                val submitNow = System.currentTimeMillis()
+                val activeIds = activeJobs.mapTo(HashSet()) { it.itemId }
+                val queuedCandidates = repository.getQueuedBatch(limit = 25)
+                val readyCandidate = queuedCandidates.firstOrNull { candidate ->
+                    candidate.id !in activeIds &&
+                        (itemNotBeforeMs[candidate.id] ?: 0L) <= submitNow
+                }
+
+                if (readyCandidate != null &&
+                    activeJobs.size < desiredConcurrency &&
+                    submitNow >= nextAllowedSubmitAtMs
+                ) {
+                    // Refresh SPN2 slot status only if uncached, zero, or stale (> 12s)
+                    val needSlotRefresh = cachedAvailableSlots == null ||
+                        (cachedAvailableSlots ?: 0) <= 0 ||
+                        (submitNow - slotCheckedAtMs) > SLOT_CACHE_TTL_MS
+
+                    if (needSlotRefresh) {
+                        val slotStatus = apiClient.getUserSlotStatus(credentialsStore.current())
+                        slotCheckedAtMs = System.currentTimeMillis()
+                        if (slotStatus != null) {
+                            if (slotStatus.dailyCaptures != null &&
+                                slotStatus.dailyCapturesLimit != null &&
+                                slotStatus.dailyCapturesLimit > 0 &&
+                                slotStatus.dailyCaptures >= slotStatus.dailyCapturesLimit
+                            ) {
+                                activeJobs.forEach { repository.preserveJobAndRequeue(it.itemId) }
+                                settingsStore.setPaused(true)
+                                return Result.failure(
+                                    Data.Builder()
+                                        .putString(
+                                            KEY_ERROR_MESSAGE,
+                                            "Archive.org daily capture limit reached. Try again after quota resets."
+                                        )
+                                        .build()
+                                )
+                            }
+                            cachedAvailableSlots = slotStatus.available
+                        }
+                    }
+
+                    val availableNow = cachedAvailableSlots
+                    if (availableNow != null && availableNow <= 0) {
+                        // Brisk 4s -> 6s -> 8s -> 10s check (never rigid 15-30s stalls!)
+                        consecutiveSlotWaits++
+                        val briskWaitSec = min(4 + (consecutiveSlotWaits - 1) * 2, MAX_SLOT_RECHECK_SECONDS)
+                        nextAllowedSubmitAtMs = System.currentTimeMillis() + briskWaitSec * 1_000L
+                    } else {
+                        consecutiveSlotWaits = 0
+                        val attemptNum = (retryAttemptsByItem[readyCandidate.id] ?: 0) + 1
+                        repository.markSubmitting(readyCandidate.id)
+
+                        val submitResult = apiClient.submitUrl(
+                            url = readyCandidate.originalUrl,
+                            credentials = credentialsStore.current(),
+                            captureOutlinks = activeSettings.captureOutlinks,
+                            skipFirstArchive = activeSettings.skipFirstArchive
+                        )
+
+                        val afterSubmitMs = System.currentTimeMillis()
+                        lastSubmitAtMs = afterSubmitMs
+
+                        when (submitResult) {
+                            is Spn2SubmitResult.Accepted -> {
+                                consecutiveRateLimits = 0
+                                cachedAvailableSlots = cachedAvailableSlots?.let { (it - 1).coerceAtLeast(0) }
+                                // Pace ONLY between submission timestamps (zero wasted wait after slow captures!)
+                                nextAllowedSubmitAtMs = lastSubmitAtMs + activeSettings.cooldownSeconds * 1_000L
+                                repository.markProcessing(readyCandidate.id, submitResult.jobId)
+                                activeJobs.add(
+                                    ActiveJob(
+                                        itemId = readyCandidate.id,
+                                        originalUrl = readyCandidate.originalUrl,
+                                        jobId = submitResult.jobId,
+                                        startedAtMs = afterSubmitMs,
+                                        attemptNumber = attemptNum,
+                                        nextPollAtMs = afterSubmitMs + FAST_POLL_INTERVAL_MS
+                                    )
+                                )
+                            }
+
+                            is Spn2SubmitResult.AlreadyCapturedRecently -> {
+                                consecutiveRateLimits = 0
+                                retryAttemptsByItem.remove(readyCandidate.id)
+                                itemNotBeforeMs.remove(readyCandidate.id)
+                                nextAllowedSubmitAtMs = lastSubmitAtMs + min(activeSettings.cooldownSeconds, 4) * 1_000L
+                                val minMs = afterSubmitMs - RECENT_SNAPSHOT_WINDOW_MS
+                                val existing = apiClient.checkRecentWaybackSnapshot(readyCandidate.originalUrl, minMs)
+                                if (existing != null) {
+                                    repository.markArchived(
+                                        id = readyCandidate.id,
+                                        snapshotUrl = existing.snapshotUrl,
+                                        timestamp = existing.timestamp
+                                    )
+                                } else {
+                                    repository.markArchived(
+                                        id = readyCandidate.id,
+                                        snapshotUrl = "https://web.archive.org/web/${readyCandidate.originalUrl}",
+                                        timestamp = ""
+                                    )
+                                }
+                            }
+
+                            is Spn2SubmitResult.SessionLimitReached -> {
+                                cachedAvailableSlots = 0
+                                dynamicConcurrencyCap = 1
+                                consecutiveSuccessesSinceThrottle = 0
+                                consecutiveSlotWaits++
+                                repository.resetItemToQueued(readyCandidate.id)
+                                val briskWaitSec = min(5 + (consecutiveSlotWaits - 1) * 2, MAX_SLOT_RECHECK_SECONDS)
+                                nextAllowedSubmitAtMs = afterSubmitMs + briskWaitSec * 1_000L
+                            }
+
+                            is Spn2SubmitResult.RateLimited -> {
+                                consecutiveRateLimits++
+                                dynamicConcurrencyCap = 1
+                                consecutiveSuccessesSinceThrottle = 0
+                                repository.resetItemToQueued(readyCandidate.id)
+                                val baseDelay = maxOf(
+                                    submitResult.retryAfterSeconds ?: 0,
+                                    activeSettings.cooldownSeconds
+                                )
+                                val backoffSec = min(
+                                    (baseDelay * 2.0.pow((consecutiveRateLimits - 1).coerceAtMost(3))).toInt(),
+                                    MAX_BACKOFF_SECONDS
+                                )
+                                nextAllowedSubmitAtMs = afterSubmitMs + backoffSec * 1_000L
+                            }
+
+                            is Spn2SubmitResult.DailyLimitReached -> {
+                                repository.resetItemToQueued(readyCandidate.id)
+                                activeJobs.forEach { repository.preserveJobAndRequeue(it.itemId) }
+                                settingsStore.setPaused(true)
+                                return Result.failure(
+                                    Data.Builder()
+                                        .putString(KEY_ERROR_MESSAGE, submitResult.message)
+                                        .build()
+                                )
+                            }
+
+                            is Spn2SubmitResult.AuthError -> {
+                                repository.resetItemToQueued(readyCandidate.id)
+                                activeJobs.forEach { repository.preserveJobAndRequeue(it.itemId) }
+                                settingsStore.setPaused(true)
+                                return Result.failure(
+                                    Data.Builder()
+                                        .putString(KEY_ERROR_MESSAGE, submitResult.message)
+                                        .build()
+                                )
+                            }
+
+                            is Spn2SubmitResult.TransientFailure -> {
+                                nextAllowedSubmitAtMs = afterSubmitMs + 4_000L
+                                scheduleItemRetryOrFail(
+                                    itemId = readyCandidate.id,
+                                    reason = submitResult.message,
+                                    retryAttemptsByItem = retryAttemptsByItem,
+                                    itemNotBeforeMs = itemNotBeforeMs
+                                )
+                            }
+
+                            is Spn2SubmitResult.PermanentFailure -> {
+                                retryAttemptsByItem.remove(readyCandidate.id)
+                                itemNotBeforeMs.remove(readyCandidate.id)
+                                nextAllowedSubmitAtMs = afterSubmitMs + min(activeSettings.cooldownSeconds, 4) * 1_000L
+                                repository.markFailed(readyCandidate.id, submitResult.message)
+                            }
+                        }
+                    }
+                }
+
+                // ------------------------------------------------------------------
+                // PHASE 3: Check completion & update calm UI + notification progress
+                // ------------------------------------------------------------------
+                val remainingQueued = repository.countByStatus(ArchiveStatus.QUEUED)
+                if (activeJobs.isEmpty() && remainingQueued == 0) {
+                    break
+                }
 
                 val totalCount = repository.countAll()
                 val completedCount = repository.countByStatus(ArchiveStatus.ARCHIVED) +
                     repository.countByStatus(ArchiveStatus.FAILED)
                 val currentIndex = (completedCount + 1).coerceAtMost(totalCount.coerceAtLeast(1))
+                val now = System.currentTimeMillis()
 
-                // If this item already has a recent SPN2 jobId (from a pause/resume or worker restart),
-                // resume polling that exact job instead of submitting a duplicate session!
-                val existingJobId = nextItem.jobId?.takeIf { it.isNotBlank() }
-                val jobAgeMs = System.currentTimeMillis() - nextItem.updatedAt
-                if (existingJobId != null && jobAgeMs in 0L..RESUMABLE_JOB_MAX_AGE_MS) {
-                    repository.markProcessing(nextItem.id, existingJobId)
-                    val outcome = pollUntilResolved(
-                        itemId = nextItem.id,
-                        jobId = existingJobId,
-                        originalUrl = nextItem.originalUrl,
-                        currentIndex = currentIndex,
-                        completedCount = completedCount,
-                        totalCount = totalCount,
-                        attemptNumber = (retryAttemptsByItem[nextItem.id] ?: 0) + 1
-                    )
-                    when (outcome) {
-                        PollOutcome.Completed -> {
-                            processedInSession++
-                            retryAttemptsByItem.remove(nextItem.id)
-                            continue
+                val primaryJob = activeJobs.minByOrNull { it.startedAtMs }
+                val totalEmbeds = activeJobs.sumOf { it.embedsCaptured }
+
+                val (phase, cooldownUntil, statusDetail, subtitle) = when {
+                    primaryJob != null -> {
+                        val activeCount = activeJobs.size
+                        val detail = if (activeCount > 1) {
+                            "Capturing $activeCount links · #$currentIndex/$totalCount"
+                        } else if (totalEmbeds > 0) {
+                            "Capturing #$currentIndex/$totalCount · $totalEmbeds resources"
+                        } else {
+                            "Capturing #$currentIndex of $totalCount"
                         }
-                        PollOutcome.StoppedOrPaused -> return Result.success()
-                        is PollOutcome.RetryRequested -> {
-                            val handled = handleRetryableFailure(
-                                itemId = nextItem.id,
-                                url = nextItem.originalUrl,
-                                reason = outcome.reason,
-                                currentIndex = currentIndex,
-                                completedCount = completedCount,
-                                totalCount = totalCount,
-                                retryAttemptsByItem = retryAttemptsByItem
-                            )
-                            if (!handled) return Result.success()
-                            continue
+                        val sub = if (activeCount > 1) {
+                            "$activeCount active · ${shortHostPath(primaryJob.originalUrl)}"
+                        } else {
+                            "Capturing ${shortHostPath(primaryJob.originalUrl)}"
                         }
+                        Quad(PHASE_PROCESSING, 0L, detail, sub)
+                    }
+                    consecutiveRateLimits > 0 && nextAllowedSubmitAtMs > now -> {
+                        val sec = ((nextAllowedSubmitAtMs - now + 500L) / 1_000L).coerceAtLeast(1L)
+                        Quad(
+                            PHASE_RATE_LIMITED,
+                            nextAllowedSubmitAtMs,
+                            "Rate limit backoff · ${sec}s",
+                            "Rate limit backoff (${sec}s)"
+                        )
+                    }
+                    consecutiveSlotWaits > 0 && nextAllowedSubmitAtMs > now -> {
+                        val sec = ((nextAllowedSubmitAtMs - now + 500L) / 1_000L).coerceAtLeast(1L)
+                        Quad(
+                            PHASE_WAITING_SLOT,
+                            nextAllowedSubmitAtMs,
+                            "Checking SPN2 slot · ${sec}s",
+                            "Waiting for SPN2 slot (${sec}s)"
+                        )
+                    }
+                    nextAllowedSubmitAtMs > now -> {
+                        val sec = ((nextAllowedSubmitAtMs - now + 500L) / 1_000L).coerceAtLeast(1L)
+                        Quad(
+                            PHASE_COOLDOWN,
+                            nextAllowedSubmitAtMs,
+                            "Next link in ${sec}s · #$currentIndex/$totalCount",
+                            "Cooldown (${sec}s) · #$currentIndex of $totalCount"
+                        )
+                    }
+                    else -> {
+                        Quad(
+                            PHASE_RETRYING,
+                            itemNotBeforeMs.values.minOrNull() ?: 0L,
+                            "Preparing next link #$currentIndex/$totalCount",
+                            "Preparing #$currentIndex of $totalCount"
+                        )
                     }
                 }
 
-                // Zero-drain cooldown between URL submissions
-                if (processedInSession > 0) {
-                    val cooldownTotal = currentSettings.cooldownSeconds
-                    val finishedCooldown = suspendEfficiently(
-                        seconds = cooldownTotal,
-                        phase = PHASE_COOLDOWN,
-                        nextUrl = nextItem.originalUrl,
-                        currentIndex = currentIndex,
-                        completed = completedCount,
-                        total = totalCount,
-                        labelPrefix = "Cooldown (${cooldownTotal}s)"
-                    )
-                    if (!finishedCooldown) {
-                        return Result.success()
-                    }
-                }
-
-                val activeSettings = settingsStore.current()
-                if (isStopped || activeSettings.isPaused) {
-                    return Result.success()
-                }
-
-                // Pre-flight check for available SPN2 concurrent slots so we don't slam into user-session-limit
-                val slotCheckOk = waitForAvailableSpn2Slot(
-                    nextUrl = nextItem.originalUrl,
+                emitProgress(
+                    phase = phase,
+                    currentUrl = primaryJob?.originalUrl ?: readyCandidate?.originalUrl.orEmpty(),
                     currentIndex = currentIndex,
-                    completedCount = completedCount,
-                    totalCount = totalCount
-                )
-                if (slotCheckOk == SlotWaitResult.STOPPED_OR_PAUSED) {
-                    return Result.success()
-                }
-                if (slotCheckOk == SlotWaitResult.DAILY_LIMIT_REACHED) {
-                    settingsStore.setPaused(true)
-                    return Result.failure(
-                        Data.Builder()
-                            .putString(
-                                KEY_ERROR_MESSAGE,
-                                "Archive.org daily capture limit reached. Try again after the daily quota resets."
-                            )
-                            .build()
-                    )
-                }
-
-                val attemptNumber = (retryAttemptsByItem[nextItem.id] ?: 0) + 1
-                val attemptSuffix = if (attemptNumber > 1) " · Retry $attemptNumber/$MAX_ITEM_ATTEMPTS" else ""
-
-                repository.markSubmitting(nextItem.id)
-                updateNotificationAndProgress(
-                    title = "Archiving $currentIndex of $totalCount…",
-                    subtitle = "Submitting ${shortHostPath(nextItem.originalUrl)}$attemptSuffix",
-                    phase = PHASE_SUBMITTING,
-                    currentUrl = nextItem.originalUrl,
-                    currentIndex = currentIndex,
+                    activeJobCount = activeJobs.size,
                     completed = completedCount,
                     total = totalCount,
-                    cooldownUntilMs = 0L,
-                    processingStartedMs = 0L,
-                    embedsCaptured = 0,
-                    statusDetail = "Submitting #$currentIndex of $totalCount$attemptSuffix"
+                    cooldownUntilMs = cooldownUntil,
+                    processingStartedMs = primaryJob?.startedAtMs ?: 0L,
+                    embedsCaptured = totalEmbeds,
+                    statusDetail = statusDetail
                 )
 
-                val submitResult = apiClient.submitUrl(
-                    url = nextItem.originalUrl,
-                    credentials = credentialsStore.current(),
-                    captureOutlinks = activeSettings.captureOutlinks,
-                    skipFirstArchive = activeSettings.skipFirstArchive
-                )
-
-                when (submitResult) {
-                    is Spn2SubmitResult.Accepted -> {
-                        consecutiveRateLimits = 0
-                        consecutiveSessionLimits = 0
-                        repository.markProcessing(nextItem.id, submitResult.jobId)
-
-                        val pollOutcome = pollUntilResolved(
-                            itemId = nextItem.id,
-                            jobId = submitResult.jobId,
-                            originalUrl = nextItem.originalUrl,
-                            currentIndex = currentIndex,
-                            completedCount = completedCount,
-                            totalCount = totalCount,
-                            attemptNumber = attemptNumber
+                val notifSig = "$phase|$completedCount|$totalCount|${activeJobs.size}|${primaryJob?.jobId}"
+                if (notifSig != lastNotifSignature || (now - lastNotifTimeMs) >= MIN_NOTIF_REFRESH_MS) {
+                    lastNotifSignature = notifSig
+                    lastNotifTimeMs = now
+                    setForeground(
+                        createForegroundInfo(
+                            title = "Archiving $currentIndex of $totalCount…",
+                            subtitle = subtitle,
+                            completed = completedCount,
+                            total = totalCount,
+                            indeterminate = totalCount <= 0
                         )
-                        when (pollOutcome) {
-                            PollOutcome.Completed -> {
-                                processedInSession++
-                                retryAttemptsByItem.remove(nextItem.id)
-                            }
-                            PollOutcome.StoppedOrPaused -> return Result.success()
-                            is PollOutcome.RetryRequested -> {
-                                val continued = handleRetryableFailure(
-                                    itemId = nextItem.id,
-                                    url = nextItem.originalUrl,
-                                    reason = pollOutcome.reason,
-                                    currentIndex = currentIndex,
-                                    completedCount = completedCount,
-                                    totalCount = totalCount,
-                                    retryAttemptsByItem = retryAttemptsByItem
-                                )
-                                if (!continued) return Result.success()
-                            }
-                        }
-                    }
+                    )
+                }
 
-                    is Spn2SubmitResult.AlreadyCapturedRecently -> {
-                        consecutiveRateLimits = 0
-                        consecutiveSessionLimits = 0
-                        processedInSession++
-                        retryAttemptsByItem.remove(nextItem.id)
-                        val minMs = System.currentTimeMillis() - RECENT_SNAPSHOT_WINDOW_MS
-                        val existing = apiClient.checkRecentWaybackSnapshot(nextItem.originalUrl, minMs)
-                        if (existing != null) {
-                            repository.markArchived(
-                                id = nextItem.id,
-                                snapshotUrl = existing.snapshotUrl,
-                                timestamp = existing.timestamp
-                            )
+                // ------------------------------------------------------------------
+                // PHASE 4: Zero-drain single interruptible sleep until next event
+                // ------------------------------------------------------------------
+                val wakeCandidates = buildList {
+                    activeJobs.minOfOrNull { it.nextPollAtMs }?.let(::add)
+                    if (remainingQueued > 0 && activeJobs.size < desiredConcurrency) {
+                        if (nextAllowedSubmitAtMs > now) {
+                            add(nextAllowedSubmitAtMs)
                         } else {
-                            repository.markArchived(
-                                id = nextItem.id,
-                                snapshotUrl = "https://web.archive.org/web/${nextItem.originalUrl}",
-                                timestamp = ""
-                            )
+                            // If a queued item is only waiting on its personal retry timer
+                            itemNotBeforeMs.values.filter { it > now }.minOrNull()?.let(::add)
                         }
-                    }
-
-                    is Spn2SubmitResult.SessionLimitReached -> {
-                        consecutiveSessionLimits++
-                        repository.resetItemToQueued(nextItem.id)
-                        val waitSeconds = min(
-                            20 + (consecutiveSessionLimits - 1) * 15,
-                            MAX_SESSION_WAIT_SECONDS
-                        )
-                        val ok = suspendEfficiently(
-                            seconds = waitSeconds,
-                            phase = PHASE_WAITING_SLOT,
-                            nextUrl = nextItem.originalUrl,
-                            currentIndex = currentIndex,
-                            completed = completedCount,
-                            total = totalCount,
-                            labelPrefix = "SPN2 slots busy · waiting ${waitSeconds}s"
-                        )
-                        if (!ok) return Result.success()
-                    }
-
-                    is Spn2SubmitResult.RateLimited -> {
-                        consecutiveRateLimits++
-                        repository.resetItemToQueued(nextItem.id)
-                        val baseDelay = maxOf(
-                            submitResult.retryAfterSeconds ?: 0,
-                            activeSettings.cooldownSeconds
-                        )
-                        val backoffSeconds = min(
-                            (baseDelay * 2.0.pow((consecutiveRateLimits - 1).coerceAtMost(4))).toInt(),
-                            MAX_BACKOFF_SECONDS
-                        )
-                        val finishedBackoff = suspendEfficiently(
-                            seconds = backoffSeconds,
-                            phase = PHASE_RATE_LIMITED,
-                            nextUrl = nextItem.originalUrl,
-                            currentIndex = currentIndex,
-                            completed = completedCount,
-                            total = totalCount,
-                            labelPrefix = "Rate limit backoff (${backoffSeconds}s)"
-                        )
-                        if (!finishedBackoff) return Result.success()
-                    }
-
-                    is Spn2SubmitResult.DailyLimitReached -> {
-                        repository.resetItemToQueued(nextItem.id)
-                        settingsStore.setPaused(true)
-                        return Result.failure(
-                            Data.Builder()
-                                .putString(KEY_ERROR_MESSAGE, submitResult.message)
-                                .build()
-                        )
-                    }
-
-                    is Spn2SubmitResult.AuthError -> {
-                        repository.resetItemToQueued(nextItem.id)
-                        settingsStore.setPaused(true)
-                        return Result.failure(
-                            Data.Builder()
-                                .putString(KEY_ERROR_MESSAGE, submitResult.message)
-                                .build()
-                        )
-                    }
-
-                    is Spn2SubmitResult.TransientFailure -> {
-                        val continued = handleRetryableFailure(
-                            itemId = nextItem.id,
-                            url = nextItem.originalUrl,
-                            reason = submitResult.message,
-                            currentIndex = currentIndex,
-                            completedCount = completedCount,
-                            totalCount = totalCount,
-                            retryAttemptsByItem = retryAttemptsByItem
-                        )
-                        if (!continued) return Result.success()
-                    }
-
-                    is Spn2SubmitResult.PermanentFailure -> {
-                        processedInSession++
-                        retryAttemptsByItem.remove(nextItem.id)
-                        repository.markFailed(nextItem.id, submitResult.message)
                     }
                 }
+                val earliestWake = wakeCandidates.minOrNull() ?: (now + 2_000L)
+                val sleepMs = (earliestWake - System.currentTimeMillis()).coerceIn(400L, 10_000L)
+
+                val pausedDuringWait = withTimeoutOrNull(sleepMs) {
+                    settingsStore.settings.first { it.isPaused }
+                    true
+                } ?: false
+
+                if (pausedDuringWait) continue
             }
 
             val finalTotal = repository.countAll()
@@ -368,6 +614,7 @@ class BatchArchiveWorker(
                 phase = PHASE_COMPLETED,
                 currentUrl = "",
                 currentIndex = finalTotal,
+                activeJobCount = 0,
                 completed = finalArchived + finalFailed,
                 total = finalTotal,
                 cooldownUntilMs = 0L,
@@ -389,9 +636,11 @@ class BatchArchiveWorker(
                     .build()
             )
         } catch (ce: CancellationException) {
+            activeJobs.forEach { repository.preserveJobAndRequeue(it.itemId) }
             repository.resetInFlightToQueued()
             throw ce
         } catch (e: Exception) {
+            activeJobs.forEach { repository.preserveJobAndRequeue(it.itemId) }
             repository.resetInFlightToQueued()
             return Result.failure(
                 Data.Builder()
@@ -401,354 +650,39 @@ class BatchArchiveWorker(
         }
     }
 
-    private enum class SlotWaitResult {
-        READY,
-        STOPPED_OR_PAUSED,
-        DAILY_LIMIT_REACHED
-    }
-
-    private suspend fun waitForAvailableSpn2Slot(
-        nextUrl: String,
-        currentIndex: Int,
-        completedCount: Int,
-        totalCount: Int
-    ): SlotWaitResult {
-        val apiClient = container.spn2ApiClient
-        val credentialsStore = container.credentialsStore
-
-        repeat(MAX_SLOT_WAIT_CHECKS) { attempt ->
-            val status = apiClient.getUserSlotStatus(credentialsStore.current())
-                ?: return SlotWaitResult.READY
-
-            if (status.dailyCaptures != null &&
-                status.dailyCapturesLimit != null &&
-                status.dailyCapturesLimit > 0 &&
-                status.dailyCaptures >= status.dailyCapturesLimit
-            ) {
-                return SlotWaitResult.DAILY_LIMIT_REACHED
-            }
-
-            val available = status.available
-            if (available == null || available > 0) {
-                return SlotWaitResult.READY
-            }
-
-            val waitSec = min(15 + attempt * 5, 45)
-            val ok = suspendEfficiently(
-                seconds = waitSec,
-                phase = PHASE_WAITING_SLOT,
-                nextUrl = nextUrl,
-                currentIndex = currentIndex,
-                completed = completedCount,
-                total = totalCount,
-                labelPrefix = "Waiting for SPN2 slot (${status.processing ?: 0} active)"
-            )
-            if (!ok) return SlotWaitResult.STOPPED_OR_PAUSED
-        }
-
-        return SlotWaitResult.READY
-    }
-
-    private suspend fun handleRetryableFailure(
+    private suspend fun scheduleItemRetryOrFail(
         itemId: Long,
-        url: String,
         reason: String,
-        currentIndex: Int,
-        completedCount: Int,
-        totalCount: Int,
-        retryAttemptsByItem: MutableMap<Long, Int>
-    ): Boolean {
+        retryAttemptsByItem: MutableMap<Long, Int>,
+        itemNotBeforeMs: MutableMap<Long, Long>
+    ) {
         val repository = container.archiveRepository
         val attemptsUsed = (retryAttemptsByItem[itemId] ?: 0) + 1
         retryAttemptsByItem[itemId] = attemptsUsed
 
         if (attemptsUsed < MAX_ITEM_ATTEMPTS) {
             repository.resetItemToQueued(itemId)
-            val backoffSeconds = min(15 * attemptsUsed, 45)
-            return suspendEfficiently(
-                seconds = backoffSeconds,
-                phase = PHASE_RETRYING,
-                nextUrl = url,
-                currentIndex = currentIndex,
-                completed = completedCount,
-                total = totalCount,
-                labelPrefix = "Retry ${attemptsUsed + 1}/$MAX_ITEM_ATTEMPTS in ${backoffSeconds}s"
-            )
+            val delaySec = min(8 * attemptsUsed, 24)
+            itemNotBeforeMs[itemId] = System.currentTimeMillis() + delaySec * 1_000L
         } else {
             retryAttemptsByItem.remove(itemId)
+            itemNotBeforeMs.remove(itemId)
             repository.markFailed(itemId, reason)
-            return true
         }
     }
 
-    private suspend fun pollUntilResolved(
-        itemId: Long,
-        jobId: String,
-        originalUrl: String,
-        currentIndex: Int,
-        completedCount: Int,
-        totalCount: Int,
-        attemptNumber: Int
-    ): PollOutcome {
-        val repository = container.archiveRepository
-        val settingsStore = container.settingsStore
-        val credentialsStore = container.credentialsStore
-        val apiClient = container.spn2ApiClient
-
-        val startedAtMs = System.currentTimeMillis()
-        var pollRateLimits = 0
-        var consecutiveTransientPollErrors = 0
-        var lastReportedEmbeds = -1
-
-        val attemptTag = if (attemptNumber > 1) " · Retry $attemptNumber/$MAX_ITEM_ATTEMPTS" else ""
-
-        // Update Foreground notification once when entering processing phase
-        updateNotificationAndProgress(
-            title = "Archiving $currentIndex of $totalCount…",
-            subtitle = "Capturing ${shortHostPath(originalUrl)}$attemptTag",
-            phase = PHASE_PROCESSING,
-            currentUrl = originalUrl,
-            currentIndex = currentIndex,
-            completed = completedCount,
-            total = totalCount,
-            cooldownUntilMs = 0L,
-            processingStartedMs = startedAtMs,
-            embedsCaptured = 0,
-            statusDetail = "Capturing #$currentIndex of $totalCount$attemptTag"
-        )
-
-        while (System.currentTimeMillis() - startedAtMs < MAX_POLL_DURATION_MS) {
-            if (isStopped || settingsStore.current().isPaused) {
-                repository.preserveJobAndRequeue(itemId)
-                return PollOutcome.StoppedOrPaused
-            }
-
-            val elapsedMs = System.currentTimeMillis() - startedAtMs
-            val pollWaitMs = if (elapsedMs < FAST_POLL_WINDOW_MS) {
-                FAST_POLL_INTERVAL_MS
-            } else {
-                STEADY_POLL_INTERVAL_MS
-            }
-
-            // Battery-friendly interruptible wait: wakes instantly if paused
-            val pausedDuringWait = withTimeoutOrNull(pollWaitMs) {
-                settingsStore.settings.first { it.isPaused }
-                true
-            } ?: false
-
-            if (pausedDuringWait || isStopped || settingsStore.current().isPaused) {
-                repository.preserveJobAndRequeue(itemId)
-                return PollOutcome.StoppedOrPaused
-            }
-
-            when (val status = apiClient.pollJobStatus(jobId, originalUrl, credentialsStore.current())) {
-                is Spn2PollResult.Pending -> {
-                    pollRateLimits = 0
-                    consecutiveTransientPollErrors = 0
-                    val totalResources = status.embedsCount + status.outlinksCount
-                    if (totalResources != lastReportedEmbeds && (totalResources > 0 || lastReportedEmbeds == -1)) {
-                        lastReportedEmbeds = totalResources
-                        val detail = if (totalResources > 0) {
-                            "Capturing #$currentIndex of $totalCount · $totalResources resources"
-                        } else {
-                            "Capturing #$currentIndex of $totalCount$attemptTag"
-                        }
-                        emitProgress(
-                            phase = PHASE_PROCESSING,
-                            currentUrl = originalUrl,
-                            currentIndex = currentIndex,
-                            completed = completedCount,
-                            total = totalCount,
-                            cooldownUntilMs = 0L,
-                            processingStartedMs = startedAtMs,
-                            embedsCaptured = totalResources,
-                            statusDetail = detail
-                        )
-                    }
-                }
-
-                is Spn2PollResult.Success -> {
-                    repository.markArchived(
-                        id = itemId,
-                        snapshotUrl = status.snapshotUrl,
-                        timestamp = status.timestamp
-                    )
-                    return PollOutcome.Completed
-                }
-
-                is Spn2PollResult.RateLimited -> {
-                    pollRateLimits++
-                    val backoff = min(
-                        (status.retryAfterSeconds ?: 10) * 2.0.pow((pollRateLimits - 1).coerceAtMost(3)).toInt(),
-                        90
-                    )
-                    val ok = suspendEfficiently(
-                        seconds = backoff,
-                        phase = PHASE_RATE_LIMITED,
-                        nextUrl = originalUrl,
-                        currentIndex = currentIndex,
-                        completed = completedCount,
-                        total = totalCount,
-                        labelPrefix = "Poll rate limit (${backoff}s)"
-                    )
-                    if (!ok) {
-                        repository.preserveJobAndRequeue(itemId)
-                        return PollOutcome.StoppedOrPaused
-                    }
-                }
-
-                is Spn2PollResult.TransientFailure -> {
-                    consecutiveTransientPollErrors++
-                    if (consecutiveTransientPollErrors >= MAX_CONSECUTIVE_POLL_TRANSIENT) {
-                        val recovered = apiClient.checkRecentWaybackSnapshot(
-                            url = originalUrl,
-                            minTimestampUtcMs = startedAtMs - SNAPSHOT_CLOCK_SKEW_MS
-                        )
-                        if (recovered != null) {
-                            repository.markArchived(
-                                id = itemId,
-                                snapshotUrl = recovered.snapshotUrl,
-                                timestamp = recovered.timestamp
-                            )
-                            return PollOutcome.Completed
-                        }
-                        return PollOutcome.RetryRequested(status.message)
-                    }
-                    // Brief pause before next status poll without aborting the live job
-                    val pausedWait = withTimeoutOrNull(TRANSIENT_POLL_RETRY_DELAY_MS) {
-                        settingsStore.settings.first { it.isPaused }
-                        true
-                    } ?: false
-                    if (pausedWait || isStopped || settingsStore.current().isPaused) {
-                        repository.preserveJobAndRequeue(itemId)
-                        return PollOutcome.StoppedOrPaused
-                    }
-                }
-
-                is Spn2PollResult.RetryableJobError -> {
-                    val recovered = apiClient.checkRecentWaybackSnapshot(
-                        url = originalUrl,
-                        minTimestampUtcMs = startedAtMs - SNAPSHOT_CLOCK_SKEW_MS
-                    )
-                    if (recovered != null) {
-                        repository.markArchived(
-                            id = itemId,
-                            snapshotUrl = recovered.snapshotUrl,
-                            timestamp = recovered.timestamp
-                        )
-                        return PollOutcome.Completed
-                    }
-                    return PollOutcome.RetryRequested(status.message)
-                }
-
-                is Spn2PollResult.PermanentError -> {
-                    repository.markFailed(itemId, status.message)
-                    return PollOutcome.Completed
-                }
-            }
-        }
-
-        // Before timing out, check Wayback Availability API in case SPN2 finished silently
-        val recoveredSnapshot = apiClient.checkRecentWaybackSnapshot(
-            url = originalUrl,
-            minTimestampUtcMs = startedAtMs - SNAPSHOT_CLOCK_SKEW_MS
-        )
-        if (recoveredSnapshot != null) {
-            repository.markArchived(
-                id = itemId,
-                snapshotUrl = recoveredSnapshot.snapshotUrl,
-                timestamp = recoveredSnapshot.timestamp
-            )
-            return PollOutcome.Completed
-        }
-
-        return PollOutcome.RetryRequested(
-            "Timed out waiting for SPN2 snapshot after 5 min ($jobId)"
-        )
-    }
-
-    /**
-     * Battery-friendly suspension: updates the Foreground Service notification ONCE with
-     * the target end timestamp and sleeps in a single interruptible coroutine suspension
-     * (zero per-second CPU wakeups or NotificationManager binder spam), while still waking
-     * up instantaneously the moment the user taps Pause or Cancel.
-     */
-    private suspend fun suspendEfficiently(
-        seconds: Int,
-        phase: String,
-        nextUrl: String,
-        currentIndex: Int,
-        completed: Int,
-        total: Int,
-        labelPrefix: String
-    ): Boolean {
-        val settingsStore = container.settingsStore
-        if (isStopped || settingsStore.current().isPaused) return false
-
-        val waitMs = seconds.coerceAtLeast(1) * 1_000L
-        val endsAtMs = System.currentTimeMillis() + waitMs
-
-        updateNotificationAndProgress(
-            title = "Archiving $currentIndex of $total…",
-            subtitle = "$labelPrefix · ${shortHostPath(nextUrl)}",
-            phase = phase,
-            currentUrl = nextUrl,
-            currentIndex = currentIndex,
-            completed = completed,
-            total = total,
-            cooldownUntilMs = endsAtMs,
-            processingStartedMs = 0L,
-            embedsCaptured = 0,
-            statusDetail = "$labelPrefix · #$currentIndex of $total"
-        )
-
-        val pausedEarly = withTimeoutOrNull(waitMs) {
-            settingsStore.settings.first { it.isPaused }
-            true
-        } ?: false
-
-        return !pausedEarly && !isStopped && !settingsStore.current().isPaused
-    }
-
-    private suspend fun updateNotificationAndProgress(
-        title: String,
-        subtitle: String,
-        phase: String,
-        currentUrl: String,
-        currentIndex: Int,
-        completed: Int,
-        total: Int,
-        cooldownUntilMs: Long,
-        processingStartedMs: Long,
-        embedsCaptured: Int,
-        statusDetail: String
-    ) {
-        setForeground(
-            createForegroundInfo(
-                title = title,
-                subtitle = subtitle,
-                completed = completed,
-                total = total,
-                indeterminate = total <= 0
-            )
-        )
-        emitProgress(
-            phase = phase,
-            currentUrl = currentUrl,
-            currentIndex = currentIndex,
-            completed = completed,
-            total = total,
-            cooldownUntilMs = cooldownUntilMs,
-            processingStartedMs = processingStartedMs,
-            embedsCaptured = embedsCaptured,
-            statusDetail = statusDetail
-        )
-    }
+    private data class Quad(
+        val phase: String,
+        val cooldownUntilMs: Long,
+        val statusDetail: String,
+        val subtitle: String
+    )
 
     private suspend fun emitProgress(
         phase: String,
         currentUrl: String,
         currentIndex: Int,
+        activeJobCount: Int,
         completed: Int,
         total: Int,
         cooldownUntilMs: Long,
@@ -761,6 +695,7 @@ class BatchArchiveWorker(
                 .putString(KEY_PHASE, phase)
                 .putString(KEY_CURRENT_URL, currentUrl)
                 .putInt(KEY_CURRENT_INDEX, currentIndex)
+                .putInt(KEY_ACTIVE_JOB_COUNT, activeJobCount)
                 .putInt(KEY_COMPLETED_COUNT, completed)
                 .putInt(KEY_TOTAL_COUNT, total)
                 .putLong(KEY_COOLDOWN_UNTIL_MS, cooldownUntilMs)
@@ -862,6 +797,7 @@ class BatchArchiveWorker(
         const val KEY_PHASE = "phase"
         const val KEY_CURRENT_URL = "current_url"
         const val KEY_CURRENT_INDEX = "current_index"
+        const val KEY_ACTIVE_JOB_COUNT = "active_job_count"
         const val KEY_COMPLETED_COUNT = "completed_count"
         const val KEY_TOTAL_COUNT = "total_count"
         const val KEY_COOLDOWN_UNTIL_MS = "cooldown_until_ms"
@@ -881,15 +817,16 @@ class BatchArchiveWorker(
         const val PHASE_COMPLETED = "COMPLETED"
 
         private const val FAST_POLL_INTERVAL_MS = 3_000L
-        private const val STEADY_POLL_INTERVAL_MS = 5_000L
+        private const val STEADY_POLL_INTERVAL_MS = 4_500L
         private const val FAST_POLL_WINDOW_MS = 30_000L
         private const val MAX_POLL_DURATION_MS = 300_000L
-        private const val TRANSIENT_POLL_RETRY_DELAY_MS = 5_000L
+        private const val TRANSIENT_POLL_RETRY_DELAY_MS = 4_000L
+        private const val SLOT_CACHE_TTL_MS = 12_000L
+        private const val MIN_NOTIF_REFRESH_MS = 8_000L
         private const val MAX_CONSECUTIVE_POLL_TRANSIENT = 8
         private const val MAX_ITEM_ATTEMPTS = 3
-        private const val MAX_SLOT_WAIT_CHECKS = 10
-        private const val MAX_BACKOFF_SECONDS = 180
-        private const val MAX_SESSION_WAIT_SECONDS = 90
+        private const val MAX_SLOT_RECHECK_SECONDS = 10
+        private const val MAX_BACKOFF_SECONDS = 90
         private const val RESUMABLE_JOB_MAX_AGE_MS = 10 * 60 * 1_000L
         private const val RECENT_SNAPSHOT_WINDOW_MS = 90 * 60 * 1_000L
         private const val SNAPSHOT_CLOCK_SKEW_MS = 2 * 60 * 1_000L

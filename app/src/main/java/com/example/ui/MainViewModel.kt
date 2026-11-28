@@ -35,7 +35,7 @@ enum class AppTab {
 
 enum class HistoryFilter(val label: String) {
     ALL("All"),
-    WORKING("Working"),
+    WORKING("Active"),
     SUCCESSFUL("Saved"),
     FAILED("Failed"),
     QUEUED("Queued")
@@ -62,6 +62,10 @@ data class MainUiState(
     val selectedDetailItem: ArchiveItemEntity? = null,
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
+    val isHistorySelectionMode: Boolean = false,
+    val selectedHistoryIds: Set<Long> = emptySet(),
+    val olderThan24hCount: Int = 0,
+    val olderBeyondLatest20Count: Int = 0,
     val inputText: String = "",
     val detectedInputUrls: List<String> = emptyList(),
     val cleanedTrackingCount: Int = 0,
@@ -71,6 +75,7 @@ data class MainUiState(
     val showCredentialsSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showExportSheet: Boolean = false,
+    val showHistoryCleanSheet: Boolean = false,
     val showClearHistoryDialog: Boolean = false,
     val verificationState: KeyVerificationState = KeyVerificationState.Idle
 ) {
@@ -95,10 +100,13 @@ private data class LocalEditorState(
     val inputText: String = "",
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
+    val isHistorySelectionMode: Boolean = false,
+    val selectedHistoryIds: Set<Long> = emptySet(),
     val selectedDetailItemId: Long? = null,
     val showCredentialsSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showExportSheet: Boolean = false,
+    val showHistoryCleanSheet: Boolean = false,
     val showClearHistoryDialog: Boolean = false,
     val verificationState: KeyVerificationState = KeyVerificationState.Idle
 )
@@ -131,7 +139,6 @@ class MainViewModel(
         workCoordinator.workStatus,
         localState
     ) { items, credentials, settings, workStatus, editor ->
-        // Compute stable 1-based queue position from chronological insertion order
         val chronological = items.sortedWith(compareBy<ArchiveItemEntity> { it.createdAt }.thenBy { it.id })
         val positionMap = HashMap<Long, Int>(chronological.size)
         chronological.forEachIndexed { idx, entity ->
@@ -191,6 +198,19 @@ class MainViewModel(
             )
             .toList()
 
+        val validSelectableIds = items
+            .filter { it.status != ArchiveStatus.SUBMITTING && it.status != ArchiveStatus.PROCESSING }
+            .mapTo(HashSet()) { it.id }
+        val sanitizedSelection = editor.selectedHistoryIds.intersect(validSelectableIds)
+
+        val now = System.currentTimeMillis()
+        val cutoff24h = now - HOURS_24_MS
+        val finishedItems = items.filter {
+            it.status == ArchiveStatus.ARCHIVED || it.status == ArchiveStatus.FAILED
+        }
+        val older24hCount = finishedItems.count { it.updatedAt < cutoff24h }
+        val olderBeyond20Count = (finishedItems.size - KEEP_LATEST_DEFAULT).coerceAtLeast(0)
+
         val parsedInput = UrlParser.extractUrlsDetailed(
             rawText = editor.inputText,
             stripTrackingParams = settings.stripTrackingParams
@@ -209,6 +229,10 @@ class MainViewModel(
             selectedDetailItem = selectedItem,
             historyFilter = editor.historyFilter,
             historySearchQuery = editor.historySearchQuery,
+            isHistorySelectionMode = editor.isHistorySelectionMode && items.isNotEmpty(),
+            selectedHistoryIds = sanitizedSelection,
+            olderThan24hCount = older24hCount,
+            olderBeyondLatest20Count = olderBeyond20Count,
             inputText = editor.inputText,
             detectedInputUrls = parsedInput.urls,
             cleanedTrackingCount = parsedInput.cleanedTrackingCount,
@@ -218,6 +242,7 @@ class MainViewModel(
             showCredentialsSheet = editor.showCredentialsSheet,
             showSettingsSheet = editor.showSettingsSheet,
             showExportSheet = editor.showExportSheet,
+            showHistoryCleanSheet = editor.showHistoryCleanSheet,
             showClearHistoryDialog = editor.showClearHistoryDialog,
             verificationState = editor.verificationState
         )
@@ -231,7 +256,25 @@ class MainViewModel(
     )
 
     init {
+        reconcileStartupState()
         observeWorkerCompletion()
+    }
+
+    /**
+     * Prevents stale/orphaned state after process kill, reinstall, or unexpected OS termination.
+     */
+    private fun reconcileStartupState() {
+        viewModelScope.launch {
+            workCoordinator.pruneFinishedWork()
+            val workerActive = workCoordinator.isWorkActive()
+            if (!workerActive) {
+                repository.resetInFlightToQueued()
+                val queued = repository.countByStatus(ArchiveStatus.QUEUED)
+                if (queued == 0 && settingsStore.current().isPaused) {
+                    settingsStore.setPaused(false)
+                }
+            }
+        }
     }
 
     private fun observeWorkerCompletion() {
@@ -268,11 +311,24 @@ class MainViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        localState.update { it.copy(activeTab = tab) }
+        localState.update {
+            it.copy(
+                activeTab = tab,
+                isHistorySelectionMode = if (tab != AppTab.HISTORY) false else it.isHistorySelectionMode,
+                selectedHistoryIds = if (tab != AppTab.HISTORY) emptySet() else it.selectedHistoryIds
+            )
+        }
     }
 
     fun openHistoryWithFilter(filter: HistoryFilter) {
-        localState.update { it.copy(activeTab = AppTab.HISTORY, historyFilter = filter) }
+        localState.update {
+            it.copy(
+                activeTab = AppTab.HISTORY,
+                historyFilter = filter,
+                isHistorySelectionMode = false,
+                selectedHistoryIds = emptySet()
+            )
+        }
     }
 
     fun onHistoryFilterSelected(filter: HistoryFilter) {
@@ -281,6 +337,167 @@ class MainViewModel(
 
     fun onHistorySearchChanged(query: String) {
         localState.update { it.copy(historySearchQuery = query) }
+    }
+
+    // ------------------------------------------------------------------
+    // Multi-Select & Selective Bulk History Deletion
+    // ------------------------------------------------------------------
+
+    fun enterHistorySelectionMode(initialItemId: Long? = null) {
+        localState.update { state ->
+            val nextSet = if (initialItemId != null) setOf(initialItemId) else state.selectedHistoryIds
+            state.copy(
+                isHistorySelectionMode = true,
+                selectedHistoryIds = nextSet,
+                showHistoryCleanSheet = false
+            )
+        }
+    }
+
+    fun toggleHistorySelection(itemId: Long) {
+        val target = uiState.value.allItems.firstOrNull { it.id == itemId } ?: return
+        if (target.status == ArchiveStatus.SUBMITTING || target.status == ArchiveStatus.PROCESSING) {
+            notifyMessage("Active captures cannot be deleted while running.")
+            return
+        }
+        localState.update { state ->
+            val updated = if (itemId in state.selectedHistoryIds) {
+                state.selectedHistoryIds - itemId
+            } else {
+                state.selectedHistoryIds + itemId
+            }
+            state.copy(
+                isHistorySelectionMode = true,
+                selectedHistoryIds = updated
+            )
+        }
+    }
+
+    fun selectAllVisibleHistory() {
+        val visibleSelectable = uiState.value.historyItems
+            .filter { it.status != ArchiveStatus.SUBMITTING && it.status != ArchiveStatus.PROCESSING }
+            .mapTo(HashSet()) { it.id }
+
+        localState.update { state ->
+            val allAlreadySelected = visibleSelectable.isNotEmpty() &&
+                visibleSelectable.all { it in state.selectedHistoryIds }
+            state.copy(
+                isHistorySelectionMode = true,
+                selectedHistoryIds = if (allAlreadySelected) emptySet() else visibleSelectable
+            )
+        }
+    }
+
+    fun selectOlderHistoryItems() {
+        val finishedNewestFirst = uiState.value.allItems
+            .filter { it.status == ArchiveStatus.ARCHIVED || it.status == ArchiveStatus.FAILED }
+            .sortedWith(compareByDescending<ArchiveItemEntity> { it.updatedAt }.thenByDescending { it.id })
+
+        val olderIds = finishedNewestFirst
+            .drop(KEEP_LATEST_DEFAULT)
+            .mapTo(HashSet()) { it.id }
+
+        if (olderIds.isEmpty()) {
+            // If fewer than 20 finished items, select all finished items so user can review & delete cleanly
+            val allFinishedIds = finishedNewestFirst.mapTo(HashSet()) { it.id }
+            if (allFinishedIds.isEmpty()) {
+                notifyMessage("No finished older entries to select.")
+                return
+            }
+            localState.update {
+                it.copy(isHistorySelectionMode = true, selectedHistoryIds = allFinishedIds)
+            }
+        } else {
+            localState.update {
+                it.copy(isHistorySelectionMode = true, selectedHistoryIds = olderIds)
+            }
+        }
+    }
+
+    fun exitHistorySelectionMode() {
+        localState.update {
+            it.copy(
+                isHistorySelectionMode = false,
+                selectedHistoryIds = emptySet()
+            )
+        }
+    }
+
+    fun deleteSelectedHistoryItems() {
+        val idsToDelete = uiState.value.selectedHistoryIds
+        if (idsToDelete.isEmpty()) {
+            notifyMessage("Select at least one entry first.")
+            return
+        }
+        viewModelScope.launch {
+            val deleted = repository.deleteByIds(idsToDelete)
+            localState.update {
+                it.copy(
+                    isHistorySelectionMode = false,
+                    selectedHistoryIds = emptySet(),
+                    selectedDetailItemId = if (it.selectedDetailItemId in idsToDelete) null else it.selectedDetailItemId
+                )
+            }
+            _events.emit(
+                UiEvent.Snackbar(
+                    message = "Deleted $deleted selected record${if (deleted == 1) "" else "s"}",
+                    isSuccess = deleted > 0
+                )
+            )
+        }
+    }
+
+    fun openHistoryCleanSheet() {
+        if (uiState.value.allItems.isEmpty()) {
+            notifyMessage("History is already empty.")
+            return
+        }
+        localState.update { it.copy(showHistoryCleanSheet = true) }
+    }
+
+    fun dismissHistoryCleanSheet() {
+        localState.update { it.copy(showHistoryCleanSheet = false) }
+    }
+
+    fun deleteOlderKeepingLatest(keepLatest: Int = KEEP_LATEST_DEFAULT) {
+        viewModelScope.launch {
+            localState.update { it.copy(showHistoryCleanSheet = false) }
+            val removed = repository.deleteOlderFinishedKeepingLatest(keepLatest)
+            val msg = if (removed > 0) {
+                "Deleted $removed older record${if (removed == 1) "" else "s"} (kept newest $keepLatest)"
+            } else {
+                "No older finished records beyond newest $keepLatest."
+            }
+            _events.emit(UiEvent.Snackbar(msg, isSuccess = removed > 0))
+        }
+    }
+
+    fun deleteOlderThanHours(hours: Int) {
+        viewModelScope.launch {
+            localState.update { it.copy(showHistoryCleanSheet = false) }
+            val cutoff = System.currentTimeMillis() - hours * 3_600_000L
+            val removed = repository.deleteOlderFinished(cutoff)
+            val label = if (hours >= 24) "${hours / 24}d" else "${hours}h"
+            val msg = if (removed > 0) {
+                "Deleted $removed record${if (removed == 1) "" else "s"} older than $label"
+            } else {
+                "No finished records older than $label."
+            }
+            _events.emit(UiEvent.Snackbar(msg, isSuccess = removed > 0))
+        }
+    }
+
+    fun deleteFailedItems() {
+        viewModelScope.launch {
+            localState.update { it.copy(showHistoryCleanSheet = false) }
+            val removed = repository.deleteFailed()
+            val msg = if (removed > 0) {
+                "Deleted $removed failed record${if (removed == 1) "" else "s"}"
+            } else {
+                "No failed records to delete."
+            }
+            _events.emit(UiEvent.Snackbar(msg, isSuccess = removed > 0))
+        }
     }
 
     fun openItemDetail(itemId: Long) {
@@ -388,7 +605,7 @@ class MainViewModel(
             }
             cancelledByUser = false
             settingsStore.setPaused(false)
-            workCoordinator.startOrResume()
+            workCoordinator.startOrResumeSmart()
         }
     }
 
@@ -420,7 +637,7 @@ class MainViewModel(
             if (credentialsStore.current().isConfigured && !uiState.value.isBatchActive) {
                 cancelledByUser = false
                 settingsStore.setPaused(false)
-                workCoordinator.startOrResume()
+                workCoordinator.startOrResumeSmart()
             }
         }
     }
@@ -433,7 +650,7 @@ class MainViewModel(
                 !settingsStore.current().isPaused
             ) {
                 cancelledByUser = false
-                workCoordinator.startOrResume()
+                workCoordinator.startOrResumeSmart()
                 _events.emit(UiEvent.Snackbar("Retrying URL now…"))
             } else {
                 _events.emit(UiEvent.Snackbar("Moved back to queue"))
@@ -443,8 +660,11 @@ class MainViewModel(
 
     fun removeItem(id: Long) {
         viewModelScope.launch {
-            if (localState.value.selectedDetailItemId == id) {
-                localState.update { it.copy(selectedDetailItemId = null) }
+            localState.update { state ->
+                state.copy(
+                    selectedDetailItemId = if (state.selectedDetailItemId == id) null else state.selectedDetailItemId,
+                    selectedHistoryIds = state.selectedHistoryIds - id
+                )
             }
             repository.deleteById(id)
         }
@@ -452,15 +672,23 @@ class MainViewModel(
 
     fun clearCompleted() {
         viewModelScope.launch {
+            localState.update { it.copy(showHistoryCleanSheet = false) }
             val removed = repository.deleteCompleted()
             if (removed > 0) {
-                _events.emit(UiEvent.Snackbar("Cleared $removed saved record${if (removed == 1) "" else "s"}"))
+                _events.emit(UiEvent.Snackbar("Cleared $removed saved record${if (removed == 1) "" else "s"}", isSuccess = true))
+            } else {
+                _events.emit(UiEvent.Snackbar("No saved records to clear."))
             }
         }
     }
 
     fun requestClearAllHistory() {
-        localState.update { it.copy(showClearHistoryDialog = true) }
+        localState.update {
+            it.copy(
+                showHistoryCleanSheet = false,
+                showClearHistoryDialog = true
+            )
+        }
     }
 
     fun dismissClearAllHistory() {
@@ -476,10 +704,13 @@ class MainViewModel(
             localState.update {
                 it.copy(
                     showClearHistoryDialog = false,
+                    showHistoryCleanSheet = false,
+                    isHistorySelectionMode = false,
+                    selectedHistoryIds = emptySet(),
                     selectedDetailItemId = null
                 )
             }
-            _events.emit(UiEvent.Snackbar("History cleared"))
+            _events.emit(UiEvent.Snackbar("All history cleared"))
         }
     }
 
@@ -566,6 +797,18 @@ class MainViewModel(
         }
     }
 
+    fun setMaxConcurrency(lanes: Int) {
+        viewModelScope.launch {
+            settingsStore.setMaxConcurrency(lanes)
+        }
+    }
+
+    fun applySpeedPreset(cooldownSeconds: Int, maxConcurrency: Int) {
+        viewModelScope.launch {
+            settingsStore.setSpeedPreset(cooldownSeconds, maxConcurrency)
+        }
+    }
+
     fun setCaptureOutlinks(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.setCaptureOutlinks(enabled)
@@ -602,6 +845,11 @@ class MainViewModel(
         viewModelScope.launch {
             _events.emit(UiEvent.Snackbar(message, isSuccess = isSuccess))
         }
+    }
+
+    companion object {
+        private const val HOURS_24_MS = 24 * 3_600_000L
+        const val KEEP_LATEST_DEFAULT = 20
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

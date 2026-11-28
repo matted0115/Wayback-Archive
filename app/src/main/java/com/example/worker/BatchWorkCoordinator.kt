@@ -9,6 +9,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 data class BatchWorkStatus(
@@ -17,6 +18,7 @@ data class BatchWorkStatus(
     val phase: String = BatchArchiveWorker.PHASE_IDLE,
     val currentUrl: String = "",
     val currentIndex: Int = 0,
+    val activeJobCount: Int = 0,
     val cooldownUntilMs: Long = 0L,
     val processingStartedMs: Long = 0L,
     val embedsCaptured: Int = 0,
@@ -43,6 +45,7 @@ class BatchWorkCoordinator(context: Context) {
                         ?: BatchArchiveWorker.PHASE_SUBMITTING,
                     currentUrl = progress.getString(BatchArchiveWorker.KEY_CURRENT_URL).orEmpty(),
                     currentIndex = progress.getInt(BatchArchiveWorker.KEY_CURRENT_INDEX, 0),
+                    activeJobCount = progress.getInt(BatchArchiveWorker.KEY_ACTIVE_JOB_COUNT, 1),
                     cooldownUntilMs = progress.getLong(BatchArchiveWorker.KEY_COOLDOWN_UNTIL_MS, 0L),
                     processingStartedMs = progress.getLong(BatchArchiveWorker.KEY_PROCESSING_STARTED_MS, 0L),
                     embedsCaptured = progress.getInt(BatchArchiveWorker.KEY_EMBEDS_CAPTURED, 0),
@@ -71,7 +74,27 @@ class BatchWorkCoordinator(context: Context) {
             }
         }
 
-    fun startOrResume() {
+    suspend fun isWorkActive(): Boolean {
+        val current = runCatching {
+            workManager.getWorkInfosForUniqueWorkFlow(BatchArchiveWorker.UNIQUE_WORK_NAME).first()
+        }.getOrDefault(emptyList())
+        return current.any {
+            it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED
+        }
+    }
+
+    fun pruneFinishedWork() {
+        runCatching { workManager.pruneWork() }
+    }
+
+    suspend fun startOrResumeSmart() {
+        val currentInfos = runCatching {
+            workManager.getWorkInfosForUniqueWorkFlow(BatchArchiveWorker.UNIQUE_WORK_NAME).first()
+        }.getOrDefault(emptyList())
+
+        val alreadyRunning = currentInfos.any { it.state == WorkInfo.State.RUNNING }
+        if (alreadyRunning) return
+
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -81,11 +104,10 @@ class BatchWorkCoordinator(context: Context) {
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
-        // Use KEEP so tapping Start/Retry while a worker is already running never cancels
-        // an in-flight SPN2 job or spawns duplicate concurrent sessions.
+        // Replace any stale/blocked/finished work cleanly without ever interrupting a RUNNING worker
         workManager.enqueueUniqueWork(
             BatchArchiveWorker.UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.REPLACE,
             request
         )
     }

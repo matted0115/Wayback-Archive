@@ -28,7 +28,7 @@ class ArchiveRepository(
         var addedTotal = 0
         var offset = 0
 
-        urls.chunked(SQLITE_INSERT_CHUNK_SIZE).forEach { batch ->
+        urls.chunked(SQLITE_CHUNK_SIZE).forEach { batch ->
             val entities = batch.mapIndexed { index, url ->
                 val ts = baseTime + offset + index
                 ArchiveItemEntity(
@@ -48,6 +48,8 @@ class ArchiveRepository(
     }
 
     suspend fun getNextQueued(): ArchiveItemEntity? = dao.getNextByStatus(ArchiveStatus.QUEUED)
+
+    suspend fun getQueuedBatch(limit: Int = 25): List<ArchiveItemEntity> = dao.getQueuedBatch(limit)
 
     suspend fun countAll(): Int = dao.countAll()
 
@@ -105,11 +107,40 @@ class ArchiveRepository(
 
     suspend fun deleteById(id: Long) = dao.deleteById(id)
 
-    suspend fun deleteCompleted(): Int = dao.deleteCompleted()
+    /**
+     * Deletes any subset of non-active item IDs in safe SQLite chunks without ever
+     * affecting queued/recent items the user did not select.
+     */
+    suspend fun deleteByIds(ids: Collection<Long>): Int {
+        if (ids.isEmpty()) return 0
+        var deletedTotal = 0
+        ids.toList().chunked(SQLITE_CHUNK_SIZE).forEach { chunk ->
+            deletedTotal += dao.deleteByIdsSafe(chunk)
+        }
+        return deletedTotal
+    }
+
+    suspend fun deleteCompleted(): Int = dao.deleteByStatus(ArchiveStatus.ARCHIVED)
+
+    suspend fun deleteFailed(): Int = dao.deleteByStatus(ArchiveStatus.FAILED)
+
+    suspend fun deleteOlderFinished(cutoffEpochMs: Long): Int =
+        dao.deleteOlderFinished(cutoffEpochMs = cutoffEpochMs)
+
+    /**
+     * Keeps the newest [keepLatestCount] finished (saved/failed) records intact and removes
+     * all older finished entries, leaving active and queued items untouched.
+     */
+    suspend fun deleteOlderFinishedKeepingLatest(keepLatestCount: Int): Int {
+        val finishedNewestFirst = dao.getFinishedIdsNewestFirst()
+        val olderIds = finishedNewestFirst.drop(keepLatestCount.coerceAtLeast(0))
+        if (olderIds.isEmpty()) return 0
+        return deleteByIds(olderIds)
+    }
 
     suspend fun clearAll() = dao.clearAll()
 
     companion object {
-        private const val SQLITE_INSERT_CHUNK_SIZE = 400
+        private const val SQLITE_CHUNK_SIZE = 400
     }
 }

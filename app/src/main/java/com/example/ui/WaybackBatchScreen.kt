@@ -70,6 +70,7 @@ import com.example.ui.components.ArchiveQueueCard
 import com.example.ui.components.BottomModeSwitcher
 import com.example.ui.components.CredentialsBottomSheet
 import com.example.ui.components.ExportFormatSheet
+import com.example.ui.components.HistoryManageSheet
 import com.example.ui.components.HistoryView
 import com.example.ui.components.ItemDetailBottomSheet
 import com.example.ui.components.SettingsBottomSheet
@@ -98,8 +99,12 @@ fun WaybackBatchScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val ext = WaybackTheme.extendedColors
 
-    BackHandler(enabled = uiState.activeTab == AppTab.HISTORY) {
-        viewModel.selectTab(AppTab.ARCHIVE)
+    BackHandler(enabled = uiState.isHistorySelectionMode || uiState.activeTab == AppTab.HISTORY) {
+        if (uiState.isHistorySelectionMode) {
+            viewModel.exitHistorySelectionMode()
+        } else {
+            viewModel.selectTab(AppTab.ARCHIVE)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -302,14 +307,20 @@ fun WaybackBatchScreen(
                                 onSelectFilter = viewModel::onHistoryFilterSelected,
                                 onSearchChanged = viewModel::onHistorySearchChanged,
                                 onItemClick = viewModel::openItemDetail,
+                                onItemLongPress = viewModel::enterHistorySelectionMode,
+                                onToggleSelection = viewModel::toggleHistorySelection,
+                                onEnterSelectionMode = { viewModel.enterHistorySelectionMode(null) },
+                                onSelectAllVisible = viewModel::selectAllVisibleHistory,
+                                onSelectOlder = viewModel::selectOlderHistoryItems,
+                                onExitSelectionMode = viewModel::exitHistorySelectionMode,
+                                onDeleteSelected = viewModel::deleteSelectedHistoryItems,
                                 onCopySnapshot = handleCopyUrl,
                                 onOpenSnapshot = handleOpenUrl,
                                 onRetryItem = viewModel::retrySingleItem,
                                 onRemoveItem = viewModel::removeItem,
                                 onRetryAllFailed = viewModel::retryFailed,
                                 onExportResults = viewModel::openExportSheet,
-                                onClearCompleted = viewModel::clearCompleted,
-                                onRequestClearAll = viewModel::requestClearAllHistory
+                                onOpenCleanSheet = viewModel::openHistoryCleanSheet
                             )
                         }
                     }
@@ -350,9 +361,28 @@ fun WaybackBatchScreen(
             settings = uiState.settings,
             onDismiss = viewModel::dismissSettingsSheet,
             onCooldownChanged = viewModel::setCooldownSeconds,
+            onConcurrencyChanged = viewModel::setMaxConcurrency,
+            onApplySpeedPreset = viewModel::applySpeedPreset,
             onStripTrackingParamsChanged = viewModel::setStripTrackingParams,
             onCaptureOutlinksChanged = viewModel::setCaptureOutlinks,
             onSkipFirstArchiveChanged = viewModel::setSkipFirstArchive
+        )
+    }
+
+    if (uiState.showHistoryCleanSheet) {
+        HistoryManageSheet(
+            totalCount = uiState.totalCount,
+            archivedCount = uiState.archivedCount,
+            failedCount = uiState.failedCount,
+            olderThan24hCount = uiState.olderThan24hCount,
+            olderBeyondLatest20Count = uiState.olderBeyondLatest20Count,
+            onDismiss = viewModel::dismissHistoryCleanSheet,
+            onEnterManualSelect = { viewModel.enterHistorySelectionMode(null) },
+            onDeleteOlderKeepingLatest = { viewModel.deleteOlderKeepingLatest() },
+            onDeleteOlderThan24h = { viewModel.deleteOlderThanHours(24) },
+            onDeleteSavedOnly = viewModel::clearCompleted,
+            onDeleteFailedOnly = viewModel::deleteFailedItems,
+            onRequestClearAll = viewModel::requestClearAllHistory
         )
     }
 

@@ -350,23 +350,28 @@ private fun BatchProgressSummaryCard(
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
             "Rate limit backoff · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
-            "SPN2 slots busy · waiting ${liveRemainingSeconds}s"
+            "Checking SPN2 slot · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RETRYING && liveRemainingSeconds > 0 ->
             "Auto-retry in ${liveRemainingSeconds}s · #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
-            "Cooldown ${liveRemainingSeconds}s · Next #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
+            "Next in ${liveRemainingSeconds}s · #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
+            val activeJobs = uiState.workStatus.activeJobCount.coerceAtLeast(1)
             val embeds = uiState.workStatus.embedsCaptured
             val resPart = if (embeds > 0) " · $embeds res" else ""
             val elapsedPart = if (liveElapsedSeconds > 0) " · ${liveElapsedSeconds}s" else ""
-            "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
+            if (activeJobs > 1) {
+                "Capturing $activeJobs parallel$elapsedPart$resPart"
+            } else {
+                "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
+            }
         }
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
         uiState.workStatus.isEnqueued -> "Waiting for network…"
         uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · ${uiState.queuedCount} queued"
         uiState.totalCount > 0 && !uiState.hasPendingWork -> "All ${uiState.totalCount} processed"
-        else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s delay"
+        else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"
     }
 
     Surface(
@@ -460,7 +465,7 @@ private fun BatchProgressSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 QuickStatLink(
-                    label = "Working",
+                    label = "Active",
                     count = uiState.workingCount,
                     accent = if (uiState.workingCount > 0) ext.cyanAccent else ext.textMuted,
                     onClick = {

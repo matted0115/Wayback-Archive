@@ -16,8 +16,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -75,6 +77,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ArchiveQueueCard(
     item: ArchiveItemEntity,
@@ -87,24 +90,36 @@ fun ArchiveQueueCard(
     onRemoveItem: (Long) -> Unit,
     activeWorkStatus: BatchWorkStatus? = null,
     showTimestamp: Boolean = false,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onCardLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
+    val isActiveItem = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
 
-    val cardBorderColor = when (item.status) {
-        ArchiveStatus.SUBMITTING, ArchiveStatus.PROCESSING -> ext.cyanAccent.copy(alpha = 0.55f)
-        ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.28f)
-        ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.36f)
-        ArchiveStatus.QUEUED -> ext.hairlineBorder
+    val cardBorderColor = when {
+        selectionMode && isSelected -> ext.cyanAccent.copy(alpha = 0.8f)
+        isActiveItem -> ext.cyanAccent.copy(alpha = 0.55f)
+        item.status == ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.28f)
+        item.status == ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.36f)
+        else -> ext.hairlineBorder
     }
 
-    val accentStripeColor = when (item.status) {
-        ArchiveStatus.SUBMITTING -> ext.cyanAccent
-        ArchiveStatus.PROCESSING -> ext.amberAccent
-        ArchiveStatus.ARCHIVED -> ext.emeraldAccent
-        ArchiveStatus.FAILED -> ext.coralError
-        ArchiveStatus.QUEUED -> ext.hairlineBorderStrong
+    val cardSurfaceColor = if (selectionMode && isSelected) {
+        ext.cyanContainer.copy(alpha = 0.32f)
+    } else {
+        ext.surfaceObsidian
+    }
+
+    val accentStripeColor = when {
+        selectionMode && isSelected -> ext.cyanAccent
+        item.status == ArchiveStatus.SUBMITTING -> ext.cyanAccent
+        item.status == ArchiveStatus.PROCESSING -> ext.amberAccent
+        item.status == ArchiveStatus.ARCHIVED -> ext.emeraldAccent
+        item.status == ArchiveStatus.FAILED -> ext.coralError
+        else -> ext.hairlineBorderStrong
     }
 
     val isLiveActiveCard = item.status == ArchiveStatus.PROCESSING &&
@@ -146,13 +161,23 @@ fun ArchiveQueueCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCardClick()
-            }
+            .combinedClickable(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCardClick()
+                },
+                onLongClick = if (onCardLongPress != null && !isActiveItem) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onCardLongPress()
+                    }
+                } else {
+                    null
+                }
+            )
             .testTag("queue_card_${item.id}"),
         shape = RoundedCornerShape(18.dp),
-        color = ext.surfaceObsidian,
+        color = cardSurfaceColor,
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Row(
@@ -174,7 +199,7 @@ fun ArchiveQueueCard(
                     .padding(start = 13.dp, end = 10.dp, top = 11.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Top row: #position badge + status pill + optional timestamp + 48dp accessible actions
+                // Top row: selection circle (when selecting) + #position + status pill + timestamp + actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,6 +210,31 @@ fun ArchiveQueueCard(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.weight(1f)
                     ) {
+                        if (selectionMode && !isActiveItem) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) ext.cyanAccent else ext.surfaceElevated,
+                                border = BorderStroke(
+                                    width = 1.5.dp,
+                                    color = if (isSelected) ext.cyanAccent else ext.hairlineBorderStrong
+                                ),
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .testTag("select_check_${item.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (position > 0) {
                             Surface(
                                 shape = CircleShape,
@@ -213,81 +263,83 @@ fun ArchiveQueueCard(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(0.dp)
-                    ) {
-                        if (item.status == ArchiveStatus.FAILED) {
-                            IconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onRetryItem(item.id)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("retry_item_${item.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = stringResource(R.string.retry_failed_action),
-                                    tint = ext.amberAccent,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-
-                        if (item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
-                            IconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onCopySnapshot(item.snapshotUrl)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("copy_snapshot_${item.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = stringResource(R.string.copy_snapshot_desc),
-                                    tint = ext.cyanAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                    if (!selectionMode) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            if (item.status == ArchiveStatus.FAILED) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onRetryItem(item.id)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("retry_item_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = stringResource(R.string.retry_failed_action),
+                                        tint = ext.amberAccent,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
 
-                            IconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenSnapshot(item.snapshotUrl)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("open_snapshot_${item.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = stringResource(R.string.open_snapshot_desc),
-                                    tint = ext.emeraldAccent,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
+                            if (item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onCopySnapshot(item.snapshotUrl)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("copy_snapshot_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = stringResource(R.string.copy_snapshot_desc),
+                                        tint = ext.cyanAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
 
-                        if (item.status != ArchiveStatus.SUBMITTING && item.status != ArchiveStatus.PROCESSING) {
-                            IconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onRemoveItem(item.id)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("remove_item_${item.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.delete_item_desc),
-                                    tint = ext.textMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenSnapshot(item.snapshotUrl)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("open_snapshot_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = stringResource(R.string.open_snapshot_desc),
+                                        tint = ext.emeraldAccent,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+
+                            if (!isActiveItem) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onRemoveItem(item.id)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("remove_item_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.delete_item_desc),
+                                        tint = ext.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -327,9 +379,7 @@ fun ArchiveQueueCard(
                 }
 
                 // Live SPN2 working detail with foreground elapsed timer + resource counter
-                AnimatedVisibility(
-                    visible = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
-                ) {
+                AnimatedVisibility(visible = isActiveItem) {
                     val liveLine = when (item.status) {
                         ArchiveStatus.PROCESSING -> {
                             val embeds = if (isLiveActiveCard) activeWorkStatus?.embedsCaptured ?: 0 else 0

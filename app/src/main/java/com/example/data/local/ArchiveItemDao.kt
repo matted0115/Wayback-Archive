@@ -18,6 +18,24 @@ interface ArchiveItemDao {
     @Query("SELECT * FROM archive_items WHERE status = :status ORDER BY createdAt ASC, id ASC LIMIT 1")
     suspend fun getNextByStatus(status: ArchiveStatus = ArchiveStatus.QUEUED): ArchiveItemEntity?
 
+    @Query("SELECT * FROM archive_items WHERE status = :status ORDER BY createdAt ASC, id ASC LIMIT :limit")
+    suspend fun getQueuedBatch(
+        limit: Int = 25,
+        status: ArchiveStatus = ArchiveStatus.QUEUED
+    ): List<ArchiveItemEntity>
+
+    @Query(
+        """
+        SELECT id FROM archive_items
+        WHERE status IN (:archived, :failed)
+        ORDER BY updatedAt DESC, id DESC
+        """
+    )
+    suspend fun getFinishedIdsNewestFirst(
+        archived: ArchiveStatus = ArchiveStatus.ARCHIVED,
+        failed: ArchiveStatus = ArchiveStatus.FAILED
+    ): List<Long>
+
     @Query("SELECT COUNT(*) FROM archive_items")
     suspend fun countAll(): Int
 
@@ -134,8 +152,34 @@ interface ArchiveItemDao {
     @Query("DELETE FROM archive_items WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query("DELETE FROM archive_items WHERE status = :archived")
-    suspend fun deleteCompleted(archived: ArchiveStatus = ArchiveStatus.ARCHIVED): Int
+    @Query(
+        """
+        DELETE FROM archive_items
+        WHERE id IN (:ids)
+          AND status NOT IN (:submitting, :processing)
+        """
+    )
+    suspend fun deleteByIdsSafe(
+        ids: List<Long>,
+        submitting: ArchiveStatus = ArchiveStatus.SUBMITTING,
+        processing: ArchiveStatus = ArchiveStatus.PROCESSING
+    ): Int
+
+    @Query("DELETE FROM archive_items WHERE status = :status")
+    suspend fun deleteByStatus(status: ArchiveStatus): Int
+
+    @Query(
+        """
+        DELETE FROM archive_items
+        WHERE status IN (:archived, :failed)
+          AND updatedAt < :cutoffEpochMs
+        """
+    )
+    suspend fun deleteOlderFinished(
+        cutoffEpochMs: Long,
+        archived: ArchiveStatus = ArchiveStatus.ARCHIVED,
+        failed: ArchiveStatus = ArchiveStatus.FAILED
+    ): Int
 
     @Query("DELETE FROM archive_items")
     suspend fun clearAll()
