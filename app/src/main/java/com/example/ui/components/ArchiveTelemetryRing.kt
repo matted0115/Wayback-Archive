@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,8 +11,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -29,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -95,7 +103,6 @@ fun ArchiveTelemetryRing(
             val ringRadius = outerTickRadius - strokePx * 1.15f
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
 
-            // Subtle ambient inner glow when active
             if (isActive) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -133,7 +140,6 @@ fun ArchiveTelemetryRing(
                 )
             }
 
-            // Base circular track
             drawCircle(
                 color = trackColor,
                 radius = ringRadius,
@@ -144,13 +150,12 @@ fun ArchiveTelemetryRing(
             val arcTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
             val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
 
-            // Rotating subtle radar sweep arc while active
             if (isActive) {
                 drawArc(
                     brush = Brush.sweepGradient(
                         colors = listOf(
                             Color.Transparent,
-                            primaryColor.copy(alpha = 0.48f),
+                            primaryColor.copy(alpha = 0.5f),
                             Color.Transparent
                         ),
                         center = center
@@ -164,7 +169,6 @@ fun ArchiveTelemetryRing(
                 )
             }
 
-            // Progress arc
             val sweep = (animatedProgress * 360f).coerceIn(0f, 360f)
             if (sweep > 0.5f) {
                 drawArc(
@@ -181,7 +185,6 @@ fun ArchiveTelemetryRing(
                     style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
 
-                // Luminous endpoint dot
                 val endRad = (-90f + sweep) * (PI / 180.0)
                 val dotCenter = Offset(
                     x = center.x + (ringRadius * cos(endRad)).toFloat(),
@@ -203,6 +206,209 @@ fun ArchiveTelemetryRing(
                 fontSize = 11.sp
             ),
             color = if (isActive) primaryColor else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/**
+ * Animated multi-lane SPN2 equalizer bars rendered via Compose [Canvas].
+ * Shows parallel capture lanes pulsing smoothly while archiving; stays completely static
+ * (zero recomposition/battery overhead) when idle.
+ */
+@Composable
+fun LaneActivityVisualizer(
+    activeLanes: Int,
+    maxLanes: Int,
+    isActive: Boolean,
+    isWarning: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val barCount = maxLanes.coerceIn(3, 6)
+    val phase = if (isActive) {
+        val infinite = rememberInfiniteTransition(label = "lane_wave")
+        val p by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_300, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "lane_phase"
+        )
+        p
+    } else {
+        0f
+    }
+
+    val primary = if (isWarning && isActive) ext.amberAccent else ext.cyanAccent
+    val secondary = if (isWarning && isActive) ext.amberAccent else ext.emeraldAccent
+    val idleBar = ext.hairlineBorderStrong
+
+    Canvas(
+        modifier = modifier
+            .size(width = (barCount * 5 + (barCount - 1) * 3).dp, height = 16.dp)
+    ) {
+        val gapPx = 3.dp.toPx()
+        val barWidth = ((size.width - gapPx * (barCount - 1)) / barCount).coerceAtLeast(2f)
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+
+        for (i in 0 until barCount) {
+            val lit = isActive && (i < activeLanes.coerceAtLeast(1))
+            val fraction = if (lit) {
+                val wave = 0.5f + 0.5f * sin(phase + i * 1.05f)
+                0.35f + 0.65f * wave
+            } else {
+                0.24f
+            }
+            val h = size.height * fraction
+            val x = i * (barWidth + gapPx)
+            val y = size.height - h
+
+            drawRoundRect(
+                brush = if (lit) {
+                    Brush.verticalGradient(
+                        colors = listOf(secondary, primary),
+                        startY = y,
+                        endY = size.height
+                    )
+                } else {
+                    Brush.verticalGradient(listOf(idleBar, idleBar))
+                },
+                topLeft = Offset(x, y),
+                size = Size(barWidth, h),
+                cornerRadius = radius
+            )
+        }
+    }
+}
+
+/**
+ * Custom Compose [Canvas] animated orbital telemetry overlay layered on top of
+ * the Archive Home vault card so the landing view feels vibrant, dimensional, and alive.
+ */
+@Composable
+fun WaybackOrbitalHeroOverlay(
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val infinite = rememberInfiniteTransition(label = "hero_orbital")
+    val orbitDeg by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hero_orbit_deg"
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2_200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hero_pulse"
+    )
+
+    val cyan = ext.cyanAccent
+    val emerald = ext.emeraldAccent
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val cx = size.width * 0.78f
+        val cy = size.height * 0.48f
+        val baseR = (size.minDimension * 0.38f).coerceAtLeast(24f)
+
+        // Subtle cyan ambient beacon
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    cyan.copy(alpha = 0.16f * pulse),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = baseR * 1.9f
+            ),
+            radius = baseR * 1.9f,
+            center = Offset(cx, cy)
+        )
+
+        // Dual concentric orbital tracks
+        drawCircle(
+            color = cyan.copy(alpha = 0.18f),
+            radius = baseR,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(
+            color = emerald.copy(alpha = 0.14f),
+            radius = baseR * 1.48f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Sweeping cyan arc on inner orbit
+        drawArc(
+            brush = Brush.sweepGradient(
+                colors = listOf(Color.Transparent, cyan.copy(alpha = 0.65f), Color.Transparent),
+                center = Offset(cx, cy)
+            ),
+            startAngle = orbitDeg,
+            sweepAngle = 72f,
+            useCenter = false,
+            topLeft = Offset(cx - baseR, cy - baseR),
+            size = Size(baseR * 2f, baseR * 2f),
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        // Orbiting luminous satellite nodes
+        val rad1 = (orbitDeg + 72f) * (PI / 180.0)
+        val sat1 = Offset(
+            x = cx + (baseR * cos(rad1)).toFloat(),
+            y = cy + (baseR * sin(rad1)).toFloat()
+        )
+        drawCircle(color = cyan, radius = 3.dp.toPx(), center = sat1)
+
+        val rad2 = (-orbitDeg * 0.7f) * (PI / 180.0)
+        val outerR = baseR * 1.48f
+        val sat2 = Offset(
+            x = cx + (outerR * cos(rad2)).toFloat(),
+            y = cy + (outerR * sin(rad2)).toFloat()
+        )
+        drawCircle(color = emerald.copy(alpha = 0.9f), radius = 2.5.dp.toPx(), center = sat2)
+    }
+}
+
+/**
+ * Smooth rolling numeric counter using [AnimatedContent] for live queue & history stats.
+ */
+@Composable
+fun AnimatedCounterText(
+    count: Int,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    AnimatedContent(
+        targetState = count,
+        transitionSpec = {
+            if (targetState >= initialState) {
+                (slideInVertically { it / 2 } + fadeIn(tween(180))) togetherWith
+                    (slideOutVertically { -it / 2 } + fadeOut(tween(120)))
+            } else {
+                (slideInVertically { -it / 2 } + fadeIn(tween(180))) togetherWith
+                    (slideOutVertically { it / 2 } + fadeOut(tween(120)))
+            }
+        },
+        label = "animated_counter",
+        modifier = modifier
+    ) { value ->
+        Text(
+            text = value.toString(),
+            style = style,
+            color = color,
+            maxLines = 1
         )
     }
 }

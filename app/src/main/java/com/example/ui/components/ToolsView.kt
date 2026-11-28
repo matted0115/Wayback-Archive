@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,8 +40,10 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.ListAlt
@@ -98,6 +101,10 @@ fun ToolsView(
     onCancelCdxCheck: () -> Unit,
     onCdxFilterSelected: (CdxResultFilter) -> Unit,
     onQueueUnarchivedFromCdx: () -> Unit,
+    onCopyUnarchivedCdx: () -> Unit,
+    onExportUnarchivedCdxTxt: () -> Unit,
+    onExportCdxCsv: () -> Unit,
+    onRetryCdxErrors: () -> Unit,
     onClearCdxResults: () -> Unit,
     onRefreshLiveServer: () -> Unit,
     onManualJobIdChanged: (String) -> Unit,
@@ -184,6 +191,10 @@ fun ToolsView(
                     onCancelCheck = onCancelCdxCheck,
                     onFilterSelected = onCdxFilterSelected,
                     onQueueUnarchived = onQueueUnarchivedFromCdx,
+                    onCopyUnarchived = onCopyUnarchivedCdx,
+                    onExportUnarchivedTxt = onExportUnarchivedCdxTxt,
+                    onExportCsv = onExportCdxCsv,
+                    onRetryErrors = onRetryCdxErrors,
                     onClearResults = onClearCdxResults,
                     onCopyUrl = onCopyUrl,
                     onOpenUrl = onOpenUrl
@@ -265,6 +276,10 @@ private fun CdxCheckerPanel(
     onCancelCheck: () -> Unit,
     onFilterSelected: (CdxResultFilter) -> Unit,
     onQueueUnarchived: () -> Unit,
+    onCopyUnarchived: () -> Unit,
+    onExportUnarchivedTxt: () -> Unit,
+    onExportCsv: () -> Unit,
+    onRetryErrors: () -> Unit,
     onClearResults: () -> Unit,
     onCopyUrl: (String) -> Unit,
     onOpenUrl: (String) -> Unit
@@ -410,59 +425,44 @@ private fun CdxCheckerPanel(
                     }
 
                     if (tools.cdxIsChecking) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Checking CDX index… ${tools.cdxCheckedCount} / ${tools.cdxTotalCount}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ext.cyanAccent
-                                )
-                                val pct = if (tools.cdxTotalCount > 0) {
-                                    (tools.cdxCheckedCount * 100 / tools.cdxTotalCount).coerceIn(0, 100)
-                                } else {
-                                    0
-                                }
-                                Text(
-                                    text = "$pct%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ext.cyanAccent
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val pct = if (tools.cdxTotalCount > 0) {
+                                (tools.cdxCheckedCount * 100 / tools.cdxTotalCount).coerceIn(0, 100)
+                            } else {
+                                0
                             }
-
                             val progress = if (tools.cdxTotalCount > 0) {
                                 (tools.cdxCheckedCount.toFloat() / tools.cdxTotalCount.toFloat()).coerceIn(0f, 1f)
                             } else {
                                 0f
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                                    .background(ext.surfaceElevated)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(progress)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(ext.cyanAccent, ext.emeraldAccent)
-                                            )
-                                        )
-                                )
-                            }
 
-                            ActiveCaptureShimmerBar(
-                                accentColor = ext.cyanAccent,
-                                secondaryColor = ext.emeraldAccent
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                ArchiveTelemetryRing(
+                                    progress = progress,
+                                    percentText = "$pct%",
+                                    isActive = true,
+                                    size = 48.dp
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Scanning CDX index · ${tools.cdxCheckedCount}/${tools.cdxTotalCount}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ext.cyanAccent
+                                    )
+                                    ActiveCaptureShimmerBar(
+                                        accentColor = ext.cyanAccent,
+                                        secondaryColor = ext.emeraldAccent
+                                    )
+                                }
+                            }
 
                             OutlinedButton(
                                 onClick = {
@@ -562,72 +562,179 @@ private fun CdxCheckerPanel(
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
-                        Button(
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onQueueUnarchived()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("cdx_queue_unarchived_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ext.emeraldAccent,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Queue ${tools.cdxNotArchivedCount} Unarchived URL${if (tools.cdxNotArchivedCount == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            // One-tap Copy & Export actions for Non-Archived URLs + full CSV report
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SmallToolChip(
+                                    icon = Icons.Rounded.ContentCopy,
+                                    label = "Copy Unarchived",
+                                    accentColor = ext.cyanAccent,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onCopyUnarchived()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .testTag("cdx_copy_unarchived_button")
+                                )
+                                SmallToolChip(
+                                    icon = Icons.Rounded.FileDownload,
+                                    label = "Export .txt",
+                                    accentColor = ext.emeraldAccent,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onExportUnarchivedTxt()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("cdx_export_unarchived_txt_button")
+                                )
+                                SmallToolChip(
+                                    icon = Icons.Rounded.Description,
+                                    label = "CSV",
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onExportCsv()
+                                    },
+                                    modifier = Modifier
+                                        .weight(0.75f)
+                                        .testTag("cdx_export_csv_button")
+                                )
+                            }
+                        }
+                    }
+
+                    // Full CSV export shortcut when all results are archived
+                    AnimatedVisibility(
+                        visible = tools.cdxNotArchivedCount == 0 && tools.cdxResults.isNotEmpty() && !tools.cdxIsChecking,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        SmallToolChip(
+                            icon = Icons.Rounded.FileDownload,
+                            label = "Export CDX Report (.csv)",
+                            accentColor = ext.cyanAccent,
                             onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onQueueUnarchived()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExportCsv()
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("cdx_queue_unarchived_button"),
+                                .testTag("cdx_export_csv_all_button")
+                        )
+                    }
+
+                    // One-tap retry for any errored CDX lookups
+                    AnimatedVisibility(
+                        visible = tools.cdxErrorCount > 0 && !tools.cdxIsChecking,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRetryErrors()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("cdx_retry_errors_button"),
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ext.emeraldAccent,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            )
+                            border = BorderStroke(1.dp, ext.amberAccent.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.amberAccent)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = Icons.Rounded.Refresh,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Queue ${tools.cdxNotArchivedCount} Unarchived URL${if (tools.cdxNotArchivedCount == 1) "" else "s"}",
+                                text = "Retry ${tools.cdxErrorCount} Failed Lookup${if (tools.cdxErrorCount == 1) "" else "s"}",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CdxResultFilter.entries.forEach { filter ->
-                            val selected = tools.cdxFilter == filter
-                            Surface(
-                                onClick = { onFilterSelected(filter) },
-                                shape = CircleShape,
-                                color = if (selected) ext.cyanContainer else ext.surfaceObsidian,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) ext.cyanAccent.copy(alpha = 0.5f) else ext.hairlineBorder
-                                ),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                        val visibleFilters = CdxResultFilter.entries.filter { f ->
+                            f != CdxResultFilter.ERRORS || tools.cdxErrorCount > 0
+                        }
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(visibleFilters) { filter ->
+                                val selected = tools.cdxFilter == filter
+                                val filterAccent = if (filter == CdxResultFilter.ERRORS) ext.coralError else ext.cyanAccent
+                                val filterBg = if (filter == CdxResultFilter.ERRORS) ext.coralErrorContainer else ext.cyanContainer
+                                Surface(
+                                    onClick = { onFilterSelected(filter) },
+                                    shape = CircleShape,
+                                    color = if (selected) filterBg else ext.surfaceObsidian,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) filterAccent.copy(alpha = 0.55f) else ext.hairlineBorder
+                                    ),
+                                    modifier = Modifier.height(36.dp)
                                 ) {
-                                    Text(
-                                        text = filter.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = filter.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) filterAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.weight(1f))
+
                         Surface(
                             onClick = onClearResults,
                             shape = CircleShape,
                             color = ext.surfaceObsidian,
                             border = BorderStroke(1.dp, ext.hairlineBorder),
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .testTag("cdx_clear_results_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -764,19 +871,55 @@ private fun CdxResultCard(
                 }
 
                 is CdxLookupResult.NotArchived -> {
-                    Text(
-                        text = "No snapshot found in Wayback Machine CDX index.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Not archived yet in Wayback CDX index.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onCopyUrl(result.queryUrl) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy unarchived URL",
+                                tint = ext.amberAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 is CdxLookupResult.Error -> {
-                    Text(
-                        text = result.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.coralError
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = result.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.coralError,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onCopyUrl(result.queryUrl) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy URL",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1318,34 +1461,37 @@ private fun SmallToolChip(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    accentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     val ext = WaybackTheme.extendedColors
+    val tint = if (enabled) accentColor else ext.textMuted
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(42.dp),
+        modifier = modifier.height(44.dp),
         shape = RoundedCornerShape(12.dp),
         color = ext.surfaceElevated,
         border = BorderStroke(1.dp, ext.hairlineBorderStrong)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (enabled) MaterialTheme.colorScheme.onSurface else ext.textMuted,
-                modifier = Modifier.size(16.dp)
+                tint = tint,
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.textMuted,
-                maxLines = 1
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

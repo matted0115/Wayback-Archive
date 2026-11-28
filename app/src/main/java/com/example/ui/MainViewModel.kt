@@ -22,6 +22,7 @@ import com.example.data.util.UrlParser
 import com.example.worker.BatchWorkCoordinator
 import com.example.worker.BatchWorkStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,7 +50,8 @@ enum class ToolsSubTab(val label: String) {
 enum class CdxResultFilter(val label: String) {
     ALL("All"),
     ARCHIVED("Archived"),
-    NOT_ARCHIVED("Not Archived")
+    NOT_ARCHIVED("Not Archived"),
+    ERRORS("Errors")
 }
 
 enum class HistoryFilter(val label: String) {
@@ -96,6 +99,7 @@ data class ToolsUiState(
             CdxResultFilter.ALL -> cdxResults
             CdxResultFilter.ARCHIVED -> cdxResults.filterIsInstance<CdxLookupResult.Archived>()
             CdxResultFilter.NOT_ARCHIVED -> cdxResults.filterIsInstance<CdxLookupResult.NotArchived>()
+            CdxResultFilter.ERRORS -> cdxResults.filterIsInstance<CdxLookupResult.Error>()
         }
 }
 
@@ -108,6 +112,8 @@ data class MainUiState(
     val selectedDetailItem: ArchiveItemEntity? = null,
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
+    val isQueueSelectionMode: Boolean = false,
+    val selectedQueueIds: Set<Long> = emptySet(),
     val isHistorySelectionMode: Boolean = false,
     val selectedHistoryIds: Set<Long> = emptySet(),
     val olderThan24hCount: Int = 0,
@@ -147,6 +153,8 @@ private data class LocalEditorState(
     val inputText: String = "",
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
+    val isQueueSelectionMode: Boolean = false,
+    val selectedQueueIds: Set<Long> = emptySet(),
     val isHistorySelectionMode: Boolean = false,
     val selectedHistoryIds: Set<Long> = emptySet(),
     val selectedDetailItemId: Long? = null,
@@ -262,7 +270,9 @@ class MainViewModel(
             .toList()
 
         val validSelectableIds = items.mapTo(HashSet()) { it.id }
-        val sanitizedSelection = editor.selectedHistoryIds.intersect(validSelectableIds)
+        val sanitizedHistorySelection = editor.selectedHistoryIds.intersect(validSelectableIds)
+        val validQueueIds = activeQueue.mapTo(HashSet()) { it.id }
+        val sanitizedQueueSelection = editor.selectedQueueIds.intersect(validQueueIds)
 
         val now = System.currentTimeMillis()
         val cutoff24h = now - HOURS_24_MS
@@ -290,8 +300,10 @@ class MainViewModel(
             selectedDetailItem = selectedItem,
             historyFilter = editor.historyFilter,
             historySearchQuery = editor.historySearchQuery,
+            isQueueSelectionMode = editor.isQueueSelectionMode && activeQueue.isNotEmpty(),
+            selectedQueueIds = sanitizedQueueSelection,
             isHistorySelectionMode = editor.isHistorySelectionMode && items.isNotEmpty(),
-            selectedHistoryIds = sanitizedSelection,
+            selectedHistoryIds = sanitizedHistorySelection,
             olderThan24hCount = older24hCount,
             olderBeyondLatest20Count = olderBeyond20Count,
             inputText = editor.inputText,
@@ -308,7 +320,7 @@ class MainViewModel(
             showClearHistoryDialog = editor.showClearHistoryDialog,
             verificationState = editor.verificationState
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = MainUiState(
@@ -385,6 +397,8 @@ class MainViewModel(
         localState.update {
             it.copy(
                 activeTab = tab,
+                isQueueSelectionMode = if (tab != AppTab.ARCHIVE) false else it.isQueueSelectionMode,
+                selectedQueueIds = if (tab != AppTab.ARCHIVE) emptySet() else it.selectedQueueIds,
                 isHistorySelectionMode = if (tab != AppTab.HISTORY) false else it.isHistorySelectionMode,
                 selectedHistoryIds = if (tab != AppTab.HISTORY) emptySet() else it.selectedHistoryIds
             )
@@ -564,6 +578,114 @@ class MainViewModel(
         }
     }
 
+    fun getUnarchivedCdxUrlsText(): String {
+        return toolsState.value.cdxResults
+            .filterIsInstance<CdxLookupResult.NotArchived>()
+            .joinToString("\n") { it.queryUrl }
+    }
+
+    fun buildCdxExportCsv(): String {
+        val sb = StringBuilder()
+        sb.appendLine("url,status,http_status,latest_date,snapshot_url,error")
+        toolsState.value.cdxResults.forEach { result ->
+            when (result) {
+                is CdxLookupResult.Archived -> sb.appendLine(
+                    listOf(
+                        result.queryUrl,
+                        "ARCHIVED",
+                        result.httpStatusCode,
+                        result.formattedDate,
+                        result.snapshotUrl,
+                        ""
+                    ).joinToString(",") { csvEscape(it) }
+                )
+                is CdxLookupResult.NotArchived -> sb.appendLine(
+                    listOf(result.queryUrl, "NOT_ARCHIVED", "", "", "", "")
+                        .joinToString(",") { csvEscape(it) }
+                )
+                is CdxLookupResult.Error -> sb.appendLine(
+                    listOf(result.queryUrl, "ERROR", "", "", "", result.message)
+                        .joinToString(",") { csvEscape(it) }
+                )
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun csvEscape(value: String): String {
+        val needsQuotes = value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')
+        return if (needsQuotes) "\"${value.replace("\"", "\"\"")}\"" else value
+    }
+
+    fun retryCdxErrors() {
+        val currentResults = toolsState.value.cdxResults
+        val errorUrls = currentResults.filterIsInstance<CdxLookupResult.Error>().map { it.queryUrl }
+        if (errorUrls.isEmpty()) {
+            notifyMessage("No CDX errors to retry.")
+            return
+        }
+        val keptResults = currentResults.filterNot { it is CdxLookupResult.Error }
+        cdxCheckJob?.cancel()
+        toolsState.update {
+            it.copy(
+                cdxIsChecking = true,
+                cdxCheckedCount = 0,
+                cdxTotalCount = errorUrls.size,
+                cdxResults = keptResults
+            )
+        }
+        cdxCheckJob = viewModelScope.launch {
+            try {
+                val resultsLock = Any()
+                val merged = ArrayList<CdxLookupResult>(keptResults.size + errorUrls.size).apply {
+                    addAll(keptResults)
+                }
+                val retried = cdxApiClient.lookupBatch(
+                    urls = errorUrls,
+                    maxConcurrency = 2
+                ) { completed, total, latest ->
+                    val snapshot = synchronized(resultsLock) {
+                        merged.add(latest)
+                        merged.toList()
+                    }
+                    toolsState.update {
+                        it.copy(
+                            cdxCheckedCount = completed,
+                            cdxTotalCount = total,
+                            cdxResults = snapshot
+                        )
+                    }
+                }
+                val finalCombined = keptResults + retried
+                toolsState.update {
+                    it.copy(
+                        cdxIsChecking = false,
+                        cdxCheckedCount = retried.size,
+                        cdxTotalCount = errorUrls.size,
+                        cdxResults = finalCombined,
+                        cdxFilter = if (finalCombined.none { r -> r is CdxLookupResult.Error } && it.cdxFilter == CdxResultFilter.ERRORS) {
+                            CdxResultFilter.ALL
+                        } else {
+                            it.cdxFilter
+                        }
+                    )
+                }
+                val remainingErr = retried.count { it is CdxLookupResult.Error }
+                _events.emit(
+                    UiEvent.Snackbar(
+                        message = if (remainingErr == 0) "All ${errorUrls.size} retried cleanly" else "Retry finished · $remainingErr error${if (remainingErr == 1) "" else "s"} left",
+                        isSuccess = remainingErr == 0
+                    )
+                )
+            } catch (_: CancellationException) {
+                toolsState.update { it.copy(cdxIsChecking = false) }
+            } catch (e: Exception) {
+                toolsState.update { it.copy(cdxIsChecking = false) }
+                _events.emit(UiEvent.Snackbar(e.localizedMessage ?: "CDX retry failed"))
+            }
+        }
+    }
+
     fun refreshLiveServerOverview() {
         val creds = credentialsStore.current()
         if (!creds.isConfigured) {
@@ -679,6 +801,111 @@ class MainViewModel(
 
     fun onHistorySearchChanged(query: String) {
         localState.update { it.copy(historySearchQuery = query) }
+    }
+
+    // ------------------------------------------------------------------
+    // Archive Home Queue Multi-Select & Single-Click Clear
+    // ------------------------------------------------------------------
+
+    fun enterQueueSelectionMode(initialItemId: Long? = null) {
+        if (uiState.value.activeQueueItems.isEmpty()) return
+        localState.update { state ->
+            val nextSet = if (initialItemId != null) setOf(initialItemId) else state.selectedQueueIds
+            state.copy(
+                isQueueSelectionMode = true,
+                selectedQueueIds = nextSet
+            )
+        }
+    }
+
+    fun toggleQueueSelection(itemId: Long) {
+        if (uiState.value.activeQueueItems.none { it.id == itemId }) return
+        localState.update { state ->
+            val updated = if (itemId in state.selectedQueueIds) {
+                state.selectedQueueIds - itemId
+            } else {
+                state.selectedQueueIds + itemId
+            }
+            state.copy(
+                isQueueSelectionMode = true,
+                selectedQueueIds = updated
+            )
+        }
+    }
+
+    fun selectAllQueueItems() {
+        val queueIds = uiState.value.activeQueueItems.mapTo(HashSet()) { it.id }
+        localState.update { state ->
+            val allAlreadySelected = queueIds.isNotEmpty() && queueIds.all { it in state.selectedQueueIds }
+            state.copy(
+                isQueueSelectionMode = true,
+                selectedQueueIds = if (allAlreadySelected) emptySet() else queueIds
+            )
+        }
+    }
+
+    fun exitQueueSelectionMode() {
+        localState.update {
+            it.copy(
+                isQueueSelectionMode = false,
+                selectedQueueIds = emptySet()
+            )
+        }
+    }
+
+    fun deleteSelectedQueueItems() {
+        val idsToDelete = uiState.value.selectedQueueIds
+        if (idsToDelete.isEmpty()) {
+            notifyMessage("Select at least one queued URL first.")
+            return
+        }
+        viewModelScope.launch {
+            val deleted = repository.deleteByIds(idsToDelete)
+            val remainingPending = repository.countByStatus(ArchiveStatus.QUEUED) +
+                repository.countByStatus(ArchiveStatus.SUBMITTING) +
+                repository.countByStatus(ArchiveStatus.PROCESSING)
+            if (remainingPending == 0 && uiState.value.isBatchActive) {
+                cancelledByUser = true
+                settingsStore.setPaused(false)
+                workCoordinator.cancel()
+            }
+            localState.update {
+                it.copy(
+                    isQueueSelectionMode = false,
+                    selectedQueueIds = emptySet(),
+                    selectedDetailItemId = if (it.selectedDetailItemId in idsToDelete) null else it.selectedDetailItemId
+                )
+            }
+            _events.emit(
+                UiEvent.Snackbar(
+                    message = "Deleted $deleted queued URL${if (deleted == 1) "" else "s"}",
+                    isSuccess = deleted > 0
+                )
+            )
+        }
+    }
+
+    fun clearAllQueueItems() {
+        viewModelScope.launch {
+            if (uiState.value.isBatchActive) {
+                cancelledByUser = true
+                workCoordinator.cancel()
+            }
+            settingsStore.setPaused(false)
+            val removed = repository.deleteAllQueueItems()
+            localState.update {
+                it.copy(
+                    isQueueSelectionMode = false,
+                    selectedQueueIds = emptySet()
+                )
+            }
+            val msg = if (removed > 0) {
+                "Cleared $removed queued URL${if (removed == 1) "" else "s"}"
+            } else {
+                "Queue is already empty."
+            }
+            _events.emit(UiEvent.Snackbar(msg, isSuccess = removed > 0))
+        }
     }
 
     fun enterHistorySelectionMode(initialItemId: Long? = null) {
@@ -994,6 +1221,7 @@ class MainViewModel(
             localState.update { state ->
                 state.copy(
                     selectedDetailItemId = if (state.selectedDetailItemId == id) null else state.selectedDetailItemId,
+                    selectedQueueIds = state.selectedQueueIds - id,
                     selectedHistoryIds = state.selectedHistoryIds - id
                 )
             }

@@ -11,10 +11,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,12 +34,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -54,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +81,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -77,6 +98,7 @@ import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ThumbControlDock
 import com.example.ui.components.ToolsView
 import com.example.ui.components.TopHeaderBar
+import com.example.ui.components.WaybackOrbitalHeroOverlay
 import com.example.ui.theme.WaybackTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -101,14 +123,15 @@ fun WaybackBatchScreen(
     val ext = WaybackTheme.extendedColors
 
     BackHandler(
-        enabled = uiState.isHistorySelectionMode ||
+        enabled = uiState.isQueueSelectionMode ||
+            uiState.isHistorySelectionMode ||
             uiState.activeTab == AppTab.HISTORY ||
             uiState.activeTab == AppTab.TOOLS
     ) {
-        if (uiState.isHistorySelectionMode) {
-            viewModel.exitHistorySelectionMode()
-        } else {
-            viewModel.selectTab(AppTab.ARCHIVE)
+        when {
+            uiState.isQueueSelectionMode -> viewModel.exitQueueSelectionMode()
+            uiState.isHistorySelectionMode -> viewModel.exitHistorySelectionMode()
+            else -> viewModel.selectTab(AppTab.ARCHIVE)
         }
     }
 
@@ -148,7 +171,6 @@ fun WaybackBatchScreen(
         }
     }
 
-    // Universal SAF picker for .txt, .csv, and plain text files on Samsung One UI 7 My Files
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -209,6 +231,41 @@ fun WaybackBatchScreen(
         }
     }
 
+    val exportCdxUnarchivedTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val txt = viewModel.getUnarchivedCdxUrlsText()
+                if (txt.isBlank()) {
+                    viewModel.notifyMessage("No unarchived URLs to export.")
+                    return@launch
+                }
+                val ok = writeTextToUri(context, uri, txt)
+                val count = txt.lineSequence().count { it.isNotBlank() }
+                viewModel.notifyMessage(
+                    message = if (ok) "Exported $count unarchived URL${if (count == 1) "" else "s"} to TXT" else "Failed to write TXT file",
+                    isSuccess = ok
+                )
+            }
+        }
+    }
+
+    val exportCdxCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val csv = viewModel.buildCdxExportCsv()
+                val ok = writeTextToUri(context, uri, csv)
+                viewModel.notifyMessage(
+                    message = if (ok) "Exported CDX report to CSV" else "Failed to write CSV file",
+                    isSuccess = ok
+                )
+            }
+        }
+    }
+
     val handleCopyUrl: (String) -> Unit = { url ->
         copyToClipboard(context, url)
         viewModel.notifyMessage("Copied to clipboard", isSuccess = true)
@@ -218,6 +275,20 @@ fun WaybackBatchScreen(
         copyToClipboard(context, jobId)
         val preview = if (jobId.length > 22) "${jobId.take(22)}…" else jobId
         viewModel.notifyMessage("Copied Job ID: $preview", isSuccess = true)
+    }
+
+    val handleCopyUnarchivedCdx: () -> Unit = {
+        val text = viewModel.getUnarchivedCdxUrlsText()
+        if (text.isBlank()) {
+            viewModel.notifyMessage("No unarchived URLs to copy.")
+        } else {
+            copyToClipboard(context, text)
+            val count = text.lineSequence().count { it.isNotBlank() }
+            viewModel.notifyMessage(
+                message = "Copied $count unarchived URL${if (count == 1) "" else "s"} to clipboard",
+                isSuccess = true
+            )
+        }
     }
 
     val handlePasteClipboard: () -> Unit = {
@@ -243,6 +314,16 @@ fun WaybackBatchScreen(
         if (!opened) {
             viewModel.notifyMessage("No browser found to open link.")
         }
+    }
+
+    val launchImportFile: () -> Unit = {
+        importDocumentLauncher.launch(
+            arrayOf(
+                "text/*",
+                "application/csv",
+                "application/octet-stream"
+            )
+        )
     }
 
     Box(
@@ -311,6 +392,13 @@ fun WaybackBatchScreen(
                             ArchiveWorkspaceView(
                                 uiState = uiState,
                                 onItemClick = viewModel::openItemDetail,
+                                onItemLongPress = viewModel::enterQueueSelectionMode,
+                                onToggleQueueSelection = viewModel::toggleQueueSelection,
+                                onEnterQueueSelectionMode = { viewModel.enterQueueSelectionMode(null) },
+                                onSelectAllQueue = viewModel::selectAllQueueItems,
+                                onExitQueueSelectionMode = viewModel::exitQueueSelectionMode,
+                                onDeleteSelectedQueue = viewModel::deleteSelectedQueueItems,
+                                onClearAllQueue = viewModel::clearAllQueueItems,
                                 onCopySnapshot = handleCopyUrl,
                                 onOpenSnapshot = handleOpenUrl,
                                 onCopyJobId = handleCopyJobId,
@@ -319,14 +407,10 @@ fun WaybackBatchScreen(
                                 onInputTextChanged = viewModel::onInputTextChanged,
                                 onPasteClipboard = handlePasteClipboard,
                                 onAddUrls = viewModel::addDetectedUrlsToQueue,
-                                onImportFile = {
-                                    importDocumentLauncher.launch(
-                                        arrayOf(
-                                            "text/*",
-                                            "application/csv",
-                                            "application/octet-stream"
-                                        )
-                                    )
+                                onImportFile = launchImportFile,
+                                onOpenToolsCdx = {
+                                    viewModel.selectToolsSubTab(ToolsSubTab.CDX_CHECKER)
+                                    viewModel.selectTab(AppTab.TOOLS)
                                 },
                                 onOpenSettings = viewModel::openSettingsSheet,
                                 onStartBatch = startBatchWithNotificationCheck,
@@ -381,6 +465,14 @@ fun WaybackBatchScreen(
                                 onCancelCdxCheck = viewModel::cancelCdxCheck,
                                 onCdxFilterSelected = viewModel::onCdxFilterSelected,
                                 onQueueUnarchivedFromCdx = viewModel::queueUnarchivedFromCdx,
+                                onCopyUnarchivedCdx = handleCopyUnarchivedCdx,
+                                onExportUnarchivedCdxTxt = {
+                                    exportCdxUnarchivedTxtLauncher.launch("wayback-unarchived-${exportTimestamp()}.txt")
+                                },
+                                onExportCdxCsv = {
+                                    exportCdxCsvLauncher.launch("wayback-cdx-${exportTimestamp()}.csv")
+                                },
+                                onRetryCdxErrors = viewModel::retryCdxErrors,
                                 onClearCdxResults = viewModel::clearCdxResults,
                                 onRefreshLiveServer = viewModel::refreshLiveServerOverview,
                                 onManualJobIdChanged = viewModel::onManualJobIdChanged,
@@ -397,7 +489,6 @@ fun WaybackBatchScreen(
         }
     }
 
-    // Tap-to-inspect Item Detail Sheet
     val detailItem = uiState.selectedDetailItem
     if (detailItem != null) {
         ItemDetailBottomSheet(
@@ -519,6 +610,13 @@ fun WaybackBatchScreen(
 private fun ArchiveWorkspaceView(
     uiState: MainUiState,
     onItemClick: (Long) -> Unit,
+    onItemLongPress: (Long) -> Unit,
+    onToggleQueueSelection: (Long) -> Unit,
+    onEnterQueueSelectionMode: () -> Unit,
+    onSelectAllQueue: () -> Unit,
+    onExitQueueSelectionMode: () -> Unit,
+    onDeleteSelectedQueue: () -> Unit,
+    onClearAllQueue: () -> Unit,
     onCopySnapshot: (String) -> Unit,
     onOpenSnapshot: (String) -> Unit,
     onCopyJobId: (String) -> Unit,
@@ -528,6 +626,7 @@ private fun ArchiveWorkspaceView(
     onPasteClipboard: () -> Unit,
     onAddUrls: () -> Unit,
     onImportFile: () -> Unit,
+    onOpenToolsCdx: () -> Unit,
     onOpenSettings: () -> Unit,
     onStartBatch: () -> Unit,
     onPauseBatch: () -> Unit,
@@ -535,10 +634,43 @@ private fun ArchiveWorkspaceView(
     onCancelBatch: () -> Unit,
     onRetryFailed: () -> Unit
 ) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+        // Queue Command Bar: single-click Clear All + Multi-Select Delete right on Archive Home!
+        AnimatedVisibility(
+            visible = uiState.activeQueueItems.isNotEmpty(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            AnimatedContent(
+                targetState = uiState.isQueueSelectionMode,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "queue_command_bar",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            ) { selecting ->
+                if (selecting) {
+                    QueueSelectionHeaderBar(
+                        selectedCount = uiState.selectedQueueIds.size,
+                        totalQueueCount = uiState.activeQueueItems.size,
+                        onSelectAll = onSelectAllQueue,
+                        onExit = onExitQueueSelectionMode
+                    )
+                } else {
+                    QueueQuickActionBar(
+                        queueCount = uiState.activeQueueItems.size,
+                        workingCount = uiState.workingCount,
+                        onEnterSelectMode = onEnterQueueSelectionMode,
+                        onClearAllQueue = onClearAllQueue
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -549,6 +681,9 @@ private fun ArchiveWorkspaceView(
                     hasHistoryItems = uiState.totalCount > 0,
                     archivedCount = uiState.archivedCount,
                     failedCount = uiState.failedCount,
+                    onPasteClipboard = onPasteClipboard,
+                    onImportFile = onImportFile,
+                    onOpenToolsCdx = onOpenToolsCdx,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -568,11 +703,27 @@ private fun ArchiveWorkspaceView(
                         items = uiState.activeQueueItems,
                         key = { it.id }
                     ) { item ->
+                        val isSelected = item.id in uiState.selectedQueueIds
                         ArchiveQueueCard(
                             item = item,
                             position = uiState.itemPositions[item.id] ?: 0,
                             totalCount = uiState.totalCount,
-                            onCardClick = { onItemClick(item.id) },
+                            onCardClick = {
+                                if (uiState.isQueueSelectionMode) {
+                                    onToggleQueueSelection(item.id)
+                                } else {
+                                    onItemClick(item.id)
+                                }
+                            },
+                            onCardLongPress = {
+                                if (uiState.isQueueSelectionMode) {
+                                    onToggleQueueSelection(item.id)
+                                } else {
+                                    onItemLongPress(item.id)
+                                }
+                            },
+                            selectionMode = uiState.isQueueSelectionMode,
+                            isSelected = isSelected,
                             onCopySnapshot = onCopySnapshot,
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
@@ -591,19 +742,284 @@ private fun ArchiveWorkspaceView(
             }
         }
 
-        ThumbControlDock(
-            uiState = uiState,
-            onInputTextChanged = onInputTextChanged,
-            onPasteClipboard = onPasteClipboard,
-            onAddUrls = onAddUrls,
-            onImportFile = onImportFile,
-            onOpenSettings = onOpenSettings,
-            onStartBatch = onStartBatch,
-            onPauseBatch = onPauseBatch,
-            onResumeBatch = onResumeBatch,
-            onCancelBatch = onCancelBatch,
-            onRetryFailed = onRetryFailed
+        // Thumb-zone smoothly switches between Multi-Select Delete bar and Standard ThumbControlDock
+        AnimatedContent(
+            targetState = uiState.isQueueSelectionMode,
+            transitionSpec = {
+                fadeIn(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) togetherWith fadeOut()
+            },
+            label = "archive_bottom_dock"
+        ) { selecting ->
+            if (selecting) {
+                val count = uiState.selectedQueueIds.size
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = ext.surfaceObsidian,
+                    border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExitQueueSelectionMode()
+                            },
+                            modifier = Modifier
+                                .height(50.dp)
+                                .testTag("queue_cancel_select_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDeleteSelectedQueue()
+                            },
+                            enabled = count > 0,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("queue_delete_selected_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.coralError,
+                                contentColor = Color.White,
+                                disabledContainerColor = ext.surfaceElevated,
+                                disabledContentColor = ext.textMuted
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (count > 0) "Delete $count Selected" else "Tap URLs to Select",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else {
+                ThumbControlDock(
+                    uiState = uiState,
+                    onInputTextChanged = onInputTextChanged,
+                    onPasteClipboard = onPasteClipboard,
+                    onAddUrls = onAddUrls,
+                    onImportFile = onImportFile,
+                    onOpenSettings = onOpenSettings,
+                    onStartBatch = onStartBatch,
+                    onPauseBatch = onPauseBatch,
+                    onResumeBatch = onResumeBatch,
+                    onCancelBatch = onCancelBatch,
+                    onRetryFailed = onRetryFailed
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueQuickActionBar(
+    queueCount: Int,
+    workingCount: Int,
+    onEnterSelectMode: () -> Unit,
+    onClearAllQueue: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (workingCount > 0) {
+                "Queue · $queueCount ($workingCount active)"
+            } else {
+                "Queue · $queueCount link${if (queueCount == 1) "" else "s"}"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onEnterSelectMode()
+                },
+                shape = CircleShape,
+                color = ext.surfaceObsidian,
+                border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("queue_select_mode_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckBox,
+                        contentDescription = "Select queue items",
+                        tint = ext.cyanAccent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Select",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Surface(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClearAllQueue()
+                },
+                shape = CircleShape,
+                color = ext.coralErrorContainer.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("queue_clear_all_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = "Delete all queued URLs",
+                        tint = ext.coralError,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Clear Queue",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ext.coralError
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueSelectionHeaderBar(
+    selectedCount: Int,
+    totalQueueCount: Int,
+    onSelectAll: () -> Unit,
+    onExit: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    val allSelected = totalQueueCount > 0 && selectedCount >= totalQueueCount
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("queue_selection_context_bar"),
+        shape = RoundedCornerShape(16.dp),
+        color = ext.cyanContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.5f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$selectedCount of $totalQueueCount selected",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = ext.cyanAccent
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAll()
+                    },
+                    shape = CircleShape,
+                    color = ext.surfaceObsidian,
+                    border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("queue_select_all_chip")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (allSelected) "None" else "All",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onExit()
+                    },
+                    shape = CircleShape,
+                    color = ext.surfaceObsidian,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Exit queue selection",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -612,23 +1028,27 @@ private fun EmptyQueueState(
     hasHistoryItems: Boolean,
     archivedCount: Int,
     failedCount: Int,
+    onPasteClipboard: () -> Unit,
+    onImportFile: () -> Unit,
+    onOpenToolsCdx: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
 
     Column(
         modifier = modifier
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp),
-            shape = RoundedCornerShape(22.dp),
+                .height(152.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, ext.hairlineBorder)
+            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.22f))
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Image(
@@ -637,7 +1057,7 @@ private fun EmptyQueueState(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(24.dp))
                 )
                 Box(
                     modifier = Modifier
@@ -645,25 +1065,43 @@ private fun EmptyQueueState(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.12f),
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
                                 )
                             )
                         )
                 )
+                WaybackOrbitalHeroOverlay(modifier = Modifier.fillMaxSize())
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ext.cyanContainer.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "SPN2 ADAPTIVE ENGINE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.cyanAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                    Text(
+                        text = if (hasHistoryItems) "Queue Clear" else stringResource(R.string.empty_queue_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = if (hasHistoryItems) "Queue Clear" else stringResource(R.string.empty_queue_title),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Text(
             text = if (hasHistoryItems) {
@@ -673,8 +1111,86 @@ private fun EmptyQueueState(
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp)
         )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Quick-start interactive pills for instant one-tap workflow
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HeroQuickPill(
+                icon = Icons.Rounded.ContentPaste,
+                label = "Paste",
+                accent = ext.cyanAccent,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPasteClipboard()
+                },
+                modifier = Modifier.weight(1f)
+            )
+            HeroQuickPill(
+                icon = Icons.Rounded.FileUpload,
+                label = "Import .txt",
+                accent = ext.emeraldAccent,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onImportFile()
+                },
+                modifier = Modifier.weight(1f)
+            )
+            HeroQuickPill(
+                icon = Icons.Rounded.TravelExplore,
+                label = "CDX Check",
+                accent = ext.amberAccent,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenToolsCdx()
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroQuickPill(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = ext.surfaceObsidian,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.32f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
     }
 }
 

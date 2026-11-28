@@ -477,12 +477,18 @@ private fun BatchProgressSummaryCard(
                         )
                     }
 
-                    // Live telemetry badges: throughput (urls/min) + adaptive pace
+                    // Live telemetry badges: equalizer lanes + throughput (urls/min) + adaptive pace
                     if (uiState.workStatus.isRunning) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            LaneActivityVisualizer(
+                                activeLanes = uiState.workStatus.activeJobCount.coerceAtLeast(1),
+                                maxLanes = uiState.settings.maxConcurrency,
+                                isActive = uiState.isBatchActive,
+                                isWarning = isWarningPhase
+                            )
                             val rate = uiState.workStatus.urlsPerMinute
                             if (rate > 0.1f) {
                                 Surface(
@@ -611,10 +617,9 @@ private fun QuickStatLink(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+        AnimatedCounterText(
+            count = count,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = accent
         )
         Text(

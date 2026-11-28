@@ -468,39 +468,61 @@ fun HistoryView(
                         }
                     }
                 } else {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        HistoryUtilityChip(
-                            icon = Icons.Rounded.FileDownload,
-                            label = stringResource(R.string.export_results_action),
-                            accent = ext.cyanAccent,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onExportResults()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("history_export_button")
-                        )
-
-                        if (uiState.failedCount > 0) {
-                            HistoryUtilityChip(
-                                icon = Icons.Rounded.Refresh,
-                                label = "Retry (${uiState.failedCount})",
-                                accent = ext.amberAccent,
+                        AnimatedVisibility(
+                            visible = uiState.failedCount > 0,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            OutlinedButton(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onRetryAllFailed()
                                 },
                                 modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("history_retry_failed_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, ext.amberAccent.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.amberAccent)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Retry ${uiState.failedCount} Failed URL${if (uiState.failedCount == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HistoryUtilityChip(
+                                icon = Icons.Rounded.FileDownload,
+                                label = stringResource(R.string.export_results_action),
+                                accent = ext.cyanAccent,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onExportResults()
+                                },
+                                modifier = Modifier
                                     .weight(1f)
-                                    .testTag("history_retry_failed_button")
+                                    .testTag("history_export_button")
                             )
-                        } else {
+
                             HistoryUtilityChip(
                                 icon = Icons.Rounded.CheckBox,
                                 label = "Select",
@@ -513,20 +535,20 @@ fun HistoryView(
                                     .weight(1f)
                                     .testTag("history_select_mode_button")
                             )
-                        }
 
-                        HistoryUtilityChip(
-                            icon = Icons.Rounded.CleaningServices,
-                            label = "Clean",
-                            accent = ext.coralError,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenCleanSheet()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("history_clean_sheet_button")
-                        )
+                            HistoryUtilityChip(
+                                icon = Icons.Rounded.CleaningServices,
+                                label = "Clean",
+                                accent = ext.coralError,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenCleanSheet()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("history_clean_sheet_button")
+                            )
+                        }
                     }
                 }
             }
@@ -839,11 +861,17 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
                         )
                     }
 
-                    if (uiState.workStatus.isRunning && (uiState.workStatus.urlsPerMinute > 0.1f || uiState.workStatus.effectivePaceMs > 0L)) {
+                    if (uiState.workStatus.isRunning) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            LaneActivityVisualizer(
+                                activeLanes = uiState.workStatus.activeJobCount.coerceAtLeast(1),
+                                maxLanes = uiState.settings.maxConcurrency,
+                                isActive = uiState.isBatchActive,
+                                isWarning = isWarningPhase
+                            )
                             if (uiState.workStatus.urlsPerMinute > 0.1f) {
                                 Surface(
                                     shape = CircleShape,
@@ -945,10 +973,9 @@ private fun HistoryStatTile(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+            AnimatedCounterText(
+                count = count,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = if (count > 0 || selected) accent else ext.textMuted
             )
             Text(

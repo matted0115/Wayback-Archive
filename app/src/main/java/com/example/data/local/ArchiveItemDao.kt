@@ -204,6 +204,18 @@ interface ArchiveItemDao {
         failed: ArchiveStatus = ArchiveStatus.FAILED
     ): Int
 
+    @Query(
+        """
+        DELETE FROM archive_items
+        WHERE status IN (:queued, :submitting, :processing)
+        """
+    )
+    suspend fun deleteAllQueueItems(
+        queued: ArchiveStatus = ArchiveStatus.QUEUED,
+        submitting: ArchiveStatus = ArchiveStatus.SUBMITTING,
+        processing: ArchiveStatus = ArchiveStatus.PROCESSING
+    ): Int
+
     @Query("DELETE FROM archive_items")
     suspend fun clearAll()
 }

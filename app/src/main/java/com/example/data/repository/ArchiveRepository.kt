@@ -153,6 +153,8 @@ class ArchiveRepository(
         return deleteByIds(olderIds)
     }
 
+    suspend fun deleteAllQueueItems(): Int = dao.deleteAllQueueItems()
+
     suspend fun clearAll() = dao.clearAll()
 
     companion object {
