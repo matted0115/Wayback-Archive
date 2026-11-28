@@ -24,11 +24,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,8 +42,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
@@ -94,7 +99,9 @@ import com.example.ui.components.ExportFormatSheet
 import com.example.ui.components.HistoryManageSheet
 import com.example.ui.components.HistoryView
 import com.example.ui.components.ItemDetailBottomSheet
+import com.example.ui.components.LiveStatusStrip
 import com.example.ui.components.SettingsBottomSheet
+import com.example.ui.components.SideModeRail
 import com.example.ui.components.ThumbControlDock
 import com.example.ui.components.ToolsView
 import com.example.ui.components.TopHeaderBar
@@ -326,41 +333,20 @@ fun WaybackBatchScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Scaffold(
+        val isLandscapeOrWide = maxWidth >= 600.dp && maxWidth > maxHeight
+
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = {
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                ) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = ext.surfaceElevated,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                }
-            },
-            topBar = {
-                TopHeaderBar(
-                    uiState = uiState,
-                    onOpenCredentials = viewModel::openCredentialsSheet,
-                    onOpenSettings = viewModel::openSettingsSheet,
-                    onJumpToHistoryFilter = viewModel::openHistoryWithFilter
-                )
-            },
-            bottomBar = {
-                BottomModeSwitcher(
+                .then(if (isLandscapeOrWide) Modifier.displayCutoutPadding() else Modifier)
+        ) {
+            if (isLandscapeOrWide) {
+                SideModeRail(
                     activeTab = uiState.activeTab,
                     pendingCount = uiState.queuedCount + uiState.workingCount,
                     totalHistoryCount = uiState.totalCount,
@@ -368,120 +354,170 @@ fun WaybackBatchScreen(
                     onSelectTab = viewModel::selectTab
                 )
             }
-        ) { innerPadding ->
+
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .imePadding()
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                AnimatedContent(
-                    targetState = uiState.activeTab,
-                    transitionSpec = {
-                        fadeIn(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow
+                Scaffold(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (!isLandscapeOrWide) Modifier.widthIn(max = 680.dp) else Modifier),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = ext.surfaceElevated,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                shape = RoundedCornerShape(14.dp)
                             )
-                        ) togetherWith fadeOut()
+                        }
                     },
-                    label = "primary_tab_content"
-                ) { tab ->
-                    when (tab) {
-                        AppTab.ARCHIVE -> {
-                            ArchiveWorkspaceView(
-                                uiState = uiState,
-                                onItemClick = viewModel::openItemDetail,
-                                onItemLongPress = viewModel::enterQueueSelectionMode,
-                                onToggleQueueSelection = viewModel::toggleQueueSelection,
-                                onEnterQueueSelectionMode = { viewModel.enterQueueSelectionMode(null) },
-                                onSelectAllQueue = viewModel::selectAllQueueItems,
-                                onExitQueueSelectionMode = viewModel::exitQueueSelectionMode,
-                                onDeleteSelectedQueue = viewModel::deleteSelectedQueueItems,
-                                onClearAllQueue = viewModel::clearAllQueueItems,
-                                onCopySnapshot = handleCopyUrl,
-                                onOpenSnapshot = handleOpenUrl,
-                                onCopyJobId = handleCopyJobId,
-                                onRetryItem = viewModel::retrySingleItem,
-                                onRemoveItem = viewModel::removeItem,
-                                onInputTextChanged = viewModel::onInputTextChanged,
-                                onPasteClipboard = handlePasteClipboard,
-                                onAddUrls = viewModel::addDetectedUrlsToQueue,
-                                onImportFile = launchImportFile,
-                                onOpenToolsCdx = {
-                                    viewModel.selectToolsSubTab(ToolsSubTab.CDX_CHECKER)
-                                    viewModel.selectTab(AppTab.TOOLS)
-                                },
-                                onOpenSettings = viewModel::openSettingsSheet,
-                                onStartBatch = startBatchWithNotificationCheck,
-                                onPauseBatch = viewModel::pauseBatch,
-                                onResumeBatch = startBatchWithNotificationCheck,
-                                onCancelBatch = viewModel::cancelBatch,
-                                onRetryFailed = viewModel::retryFailed
+                    topBar = {
+                        TopHeaderBar(
+                            uiState = uiState,
+                            onOpenCredentials = viewModel::openCredentialsSheet,
+                            onOpenSettings = viewModel::openSettingsSheet,
+                            compact = isLandscapeOrWide
+                        )
+                    },
+                    bottomBar = {
+                        if (!isLandscapeOrWide) {
+                            BottomModeSwitcher(
+                                activeTab = uiState.activeTab,
+                                pendingCount = uiState.queuedCount + uiState.workingCount,
+                                totalHistoryCount = uiState.totalCount,
+                                isWorking = uiState.isBatchActive || uiState.workingCount > 0,
+                                onSelectTab = viewModel::selectTab
                             )
                         }
-
-                        AppTab.HISTORY -> {
-                            HistoryView(
-                                uiState = uiState,
-                                onSelectFilter = viewModel::onHistoryFilterSelected,
-                                onSearchChanged = viewModel::onHistorySearchChanged,
-                                onItemClick = viewModel::openItemDetail,
-                                onItemLongPress = viewModel::enterHistorySelectionMode,
-                                onToggleSelection = viewModel::toggleHistorySelection,
-                                onEnterSelectionMode = { viewModel.enterHistorySelectionMode(null) },
-                                onSelectAllVisible = viewModel::selectAllVisibleHistory,
-                                onSelectOlder = viewModel::selectOlderHistoryItems,
-                                onExitSelectionMode = viewModel::exitHistorySelectionMode,
-                                onDeleteSelected = viewModel::deleteSelectedHistoryItems,
-                                onCopySnapshot = handleCopyUrl,
-                                onOpenSnapshot = handleOpenUrl,
-                                onRetryItem = viewModel::retrySingleItem,
-                                onRemoveItem = viewModel::removeItem,
-                                onRetryAllFailed = viewModel::retryFailed,
-                                onExportResults = viewModel::openExportSheet,
-                                onOpenCleanSheet = viewModel::openHistoryCleanSheet,
-                                onCopyJobId = handleCopyJobId
-                            )
-                        }
-
-                        AppTab.TOOLS -> {
-                            ToolsView(
-                                uiState = uiState,
-                                onSelectSubTab = viewModel::selectToolsSubTab,
-                                onCdxInputChanged = viewModel::onCdxInputChanged,
-                                onPasteCdxClipboard = handlePasteCdxClipboard,
-                                onImportCdxFile = {
-                                    importCdxDocumentLauncher.launch(
-                                        arrayOf(
-                                            "text/*",
-                                            "application/csv",
-                                            "application/octet-stream"
-                                        )
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .imePadding()
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.activeTab,
+                            transitionSpec = {
+                                fadeIn(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
                                     )
-                                },
-                                onLoadQueueIntoCdx = viewModel::loadQueueIntoCdx,
-                                onRunCdxCheck = viewModel::runCdxCheck,
-                                onCancelCdxCheck = viewModel::cancelCdxCheck,
-                                onCdxFilterSelected = viewModel::onCdxFilterSelected,
-                                onQueueUnarchivedFromCdx = viewModel::queueUnarchivedFromCdx,
-                                onCopyUnarchivedCdx = handleCopyUnarchivedCdx,
-                                onExportUnarchivedCdxTxt = {
-                                    exportCdxUnarchivedTxtLauncher.launch("wayback-unarchived-${exportTimestamp()}.txt")
-                                },
-                                onExportCdxCsv = {
-                                    exportCdxCsvLauncher.launch("wayback-cdx-${exportTimestamp()}.csv")
-                                },
-                                onRetryCdxErrors = viewModel::retryCdxErrors,
-                                onClearCdxResults = viewModel::clearCdxResults,
-                                onRefreshLiveServer = viewModel::refreshLiveServerOverview,
-                                onManualJobIdChanged = viewModel::onManualJobIdChanged,
-                                onLookupManualJob = viewModel::lookupManualServerJob,
-                                onOpenCredentials = viewModel::openCredentialsSheet,
-                                onCopyUrl = handleCopyUrl,
-                                onOpenUrl = handleOpenUrl,
-                                onCopyJobId = handleCopyJobId
-                            )
+                                ) togetherWith fadeOut()
+                            },
+                            label = "primary_tab_content"
+                        ) { tab ->
+                            when (tab) {
+                                AppTab.ARCHIVE -> {
+                                    ArchiveWorkspaceView(
+                                        uiState = uiState,
+                                        isLandscape = isLandscapeOrWide,
+                                        onJumpToHistoryFilter = viewModel::openHistoryWithFilter,
+                                        onItemClick = viewModel::openItemDetail,
+                                        onItemLongPress = viewModel::enterQueueSelectionMode,
+                                        onToggleQueueSelection = viewModel::toggleQueueSelection,
+                                        onEnterQueueSelectionMode = { viewModel.enterQueueSelectionMode(null) },
+                                        onSelectAllQueue = viewModel::selectAllQueueItems,
+                                        onExitQueueSelectionMode = viewModel::exitQueueSelectionMode,
+                                        onDeleteSelectedQueue = viewModel::deleteSelectedQueueItems,
+                                        onClearAllQueue = viewModel::clearAllQueueItems,
+                                        onCopySnapshot = handleCopyUrl,
+                                        onOpenSnapshot = handleOpenUrl,
+                                        onCopyJobId = handleCopyJobId,
+                                        onRetryItem = viewModel::retrySingleItem,
+                                        onRemoveItem = viewModel::removeItem,
+                                        onInputTextChanged = viewModel::onInputTextChanged,
+                                        onPasteClipboard = handlePasteClipboard,
+                                        onAddUrls = viewModel::addDetectedUrlsToQueue,
+                                        onImportFile = launchImportFile,
+                                        onOpenToolsCdx = {
+                                            viewModel.selectToolsSubTab(ToolsSubTab.CDX_CHECKER)
+                                            viewModel.selectTab(AppTab.TOOLS)
+                                        },
+                                        onOpenSettings = viewModel::openSettingsSheet,
+                                        onStartBatch = startBatchWithNotificationCheck,
+                                        onPauseBatch = viewModel::pauseBatch,
+                                        onResumeBatch = startBatchWithNotificationCheck,
+                                        onCancelBatch = viewModel::cancelBatch,
+                                        onRetryFailed = viewModel::retryFailed
+                                    )
+                                }
+
+                                AppTab.HISTORY -> {
+                                    HistoryView(
+                                        uiState = uiState,
+                                        onSelectFilter = viewModel::onHistoryFilterSelected,
+                                        onSearchChanged = viewModel::onHistorySearchChanged,
+                                        onItemClick = viewModel::openItemDetail,
+                                        onItemLongPress = viewModel::enterHistorySelectionMode,
+                                        onToggleSelection = viewModel::toggleHistorySelection,
+                                        onEnterSelectionMode = { viewModel.enterHistorySelectionMode(null) },
+                                        onSelectAllVisible = viewModel::selectAllVisibleHistory,
+                                        onSelectOlder = viewModel::selectOlderHistoryItems,
+                                        onExitSelectionMode = viewModel::exitHistorySelectionMode,
+                                        onDeleteSelected = viewModel::deleteSelectedHistoryItems,
+                                        onCopySnapshot = handleCopyUrl,
+                                        onOpenSnapshot = handleOpenUrl,
+                                        onRetryItem = viewModel::retrySingleItem,
+                                        onRemoveItem = viewModel::removeItem,
+                                        onRetryAllFailed = viewModel::retryFailed,
+                                        onExportResults = viewModel::openExportSheet,
+                                        onOpenCleanSheet = viewModel::openHistoryCleanSheet,
+                                        onCopyJobId = handleCopyJobId,
+                                        isLandscape = isLandscapeOrWide
+                                    )
+                                }
+
+                                AppTab.TOOLS -> {
+                                    ToolsView(
+                                        uiState = uiState,
+                                        onSelectSubTab = viewModel::selectToolsSubTab,
+                                        onCdxInputChanged = viewModel::onCdxInputChanged,
+                                        onPasteCdxClipboard = handlePasteCdxClipboard,
+                                        onImportCdxFile = {
+                                            importCdxDocumentLauncher.launch(
+                                                arrayOf(
+                                                    "text/*",
+                                                    "application/csv",
+                                                    "application/octet-stream"
+                                                )
+                                            )
+                                        },
+                                        onLoadQueueIntoCdx = viewModel::loadQueueIntoCdx,
+                                        onRunCdxCheck = viewModel::runCdxCheck,
+                                        onCancelCdxCheck = viewModel::cancelCdxCheck,
+                                        onCdxFilterSelected = viewModel::onCdxFilterSelected,
+                                        onQueueUnarchivedFromCdx = viewModel::queueUnarchivedFromCdx,
+                                        onCopyUnarchivedCdx = handleCopyUnarchivedCdx,
+                                        onExportUnarchivedCdxTxt = {
+                                            exportCdxUnarchivedTxtLauncher.launch("wayback-unarchived-${exportTimestamp()}.txt")
+                                        },
+                                        onExportCdxCsv = {
+                                            exportCdxCsvLauncher.launch("wayback-cdx-${exportTimestamp()}.csv")
+                                        },
+                                        onRetryCdxErrors = viewModel::retryCdxErrors,
+                                        onClearCdxResults = viewModel::clearCdxResults,
+                                        onRefreshLiveServer = viewModel::refreshLiveServerOverview,
+                                        onManualJobIdChanged = viewModel::onManualJobIdChanged,
+                                        onLookupManualJob = viewModel::lookupManualServerJob,
+                                        onOpenCredentials = viewModel::openCredentialsSheet,
+                                        onCopyUrl = handleCopyUrl,
+                                        onOpenUrl = handleOpenUrl,
+                                        onCopyJobId = handleCopyJobId
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -609,6 +645,8 @@ fun WaybackBatchScreen(
 @Composable
 private fun ArchiveWorkspaceView(
     uiState: MainUiState,
+    isLandscape: Boolean,
+    onJumpToHistoryFilter: (HistoryFilter) -> Unit,
     onItemClick: (Long) -> Unit,
     onItemLongPress: (Long) -> Unit,
     onToggleQueueSelection: (Long) -> Unit,
@@ -634,197 +672,34 @@ private fun ArchiveWorkspaceView(
     onCancelBatch: () -> Unit,
     onRetryFailed: () -> Unit
 ) {
-    val ext = WaybackTheme.extendedColors
-    val haptics = LocalHapticFeedback.current
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Queue Command Bar: single-click Clear All + Multi-Select Delete right on Archive Home!
-        AnimatedVisibility(
-            visible = uiState.activeQueueItems.isNotEmpty(),
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            AnimatedContent(
-                targetState = uiState.isQueueSelectionMode,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "queue_command_bar",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            ) { selecting ->
-                if (selecting) {
-                    QueueSelectionHeaderBar(
-                        selectedCount = uiState.selectedQueueIds.size,
-                        totalQueueCount = uiState.activeQueueItems.size,
-                        onSelectAll = onSelectAllQueue,
-                        onExit = onExitQueueSelectionMode
-                    )
-                } else {
-                    QueueQuickActionBar(
-                        queueCount = uiState.activeQueueItems.size,
-                        workingCount = uiState.workingCount,
-                        onEnterSelectMode = onEnterQueueSelectionMode,
-                        onClearAllQueue = onClearAllQueue
-                    )
-                }
-            }
-        }
-
-        Box(
+    if (isLandscape) {
+        Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (uiState.activeQueueItems.isEmpty()) {
-                EmptyQueueState(
-                    hasHistoryItems = uiState.totalCount > 0,
-                    archivedCount = uiState.archivedCount,
-                    failedCount = uiState.failedCount,
-                    onPasteClipboard = onPasteClipboard,
-                    onImportFile = onImportFile,
-                    onOpenToolsCdx = onOpenToolsCdx,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("archive_queue_list"),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 6.dp,
-                        bottom = 12.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(
-                        items = uiState.activeQueueItems,
-                        key = { it.id }
-                    ) { item ->
-                        val isSelected = item.id in uiState.selectedQueueIds
-                        ArchiveQueueCard(
-                            item = item,
-                            position = uiState.itemPositions[item.id] ?: 0,
-                            totalCount = uiState.totalCount,
-                            onCardClick = {
-                                if (uiState.isQueueSelectionMode) {
-                                    onToggleQueueSelection(item.id)
-                                } else {
-                                    onItemClick(item.id)
-                                }
-                            },
-                            onCardLongPress = {
-                                if (uiState.isQueueSelectionMode) {
-                                    onToggleQueueSelection(item.id)
-                                } else {
-                                    onItemLongPress(item.id)
-                                }
-                            },
-                            selectionMode = uiState.isQueueSelectionMode,
-                            isSelected = isSelected,
-                            onCopySnapshot = onCopySnapshot,
-                            onOpenSnapshot = onOpenSnapshot,
-                            onRetryItem = onRetryItem,
-                            onRemoveItem = onRemoveItem,
-                            onCopyJobId = onCopyJobId,
-                            activeWorkStatus = uiState.workStatus,
-                            modifier = Modifier.animateItem(
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // Thumb-zone smoothly switches between Multi-Select Delete bar and Standard ThumbControlDock
-        AnimatedContent(
-            targetState = uiState.isQueueSelectionMode,
-            transitionSpec = {
-                fadeIn(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+            // Left scrollable controls pane (Status strip + Input & Transport Dock)
+            Column(
+                modifier = Modifier
+                    .weight(0.44f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (uiState.totalCount > 0) {
+                    LiveStatusStrip(
+                        uiState = uiState,
+                        onJumpToHistoryFilter = onJumpToHistoryFilter
                     )
-                ) togetherWith fadeOut()
-            },
-            label = "archive_bottom_dock"
-        ) { selecting ->
-            if (selecting) {
-                val count = uiState.selectedQueueIds.size
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    color = ext.surfaceObsidian,
-                    border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onExitQueueSelectionMode()
-                            },
-                            modifier = Modifier
-                                .height(50.dp)
-                                .testTag("queue_cancel_select_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
-                        ) {
-                            Text(
-                                text = "Cancel",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDeleteSelectedQueue()
-                            },
-                            enabled = count > 0,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("queue_delete_selected_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ext.coralError,
-                                contentColor = Color.White,
-                                disabledContainerColor = ext.surfaceElevated,
-                                disabledContentColor = ext.textMuted
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (count > 0) "Delete $count Selected" else "Tap URLs to Select",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
                 }
-            } else {
-                ThumbControlDock(
+
+                ArchiveDockOrSelectionBar(
                     uiState = uiState,
+                    horizontalPadding = 0.dp,
+                    onExitQueueSelectionMode = onExitQueueSelectionMode,
+                    onDeleteSelectedQueue = onDeleteSelectedQueue,
                     onInputTextChanged = onInputTextChanged,
                     onPasteClipboard = onPasteClipboard,
                     onAddUrls = onAddUrls,
@@ -837,6 +712,364 @@ private fun ArchiveWorkspaceView(
                     onRetryFailed = onRetryFailed
                 )
             }
+
+            // Right full-height Queue pane
+            Column(
+                modifier = Modifier
+                    .weight(0.56f)
+                    .fillMaxHeight()
+            ) {
+                AnimatedVisibility(
+                    visible = uiState.activeQueueItems.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    AnimatedContent(
+                        targetState = uiState.isQueueSelectionMode,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "queue_command_bar_land",
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    ) { selecting ->
+                        if (selecting) {
+                            QueueSelectionHeaderBar(
+                                selectedCount = uiState.selectedQueueIds.size,
+                                totalQueueCount = uiState.activeQueueItems.size,
+                                onSelectAll = onSelectAllQueue,
+                                onExit = onExitQueueSelectionMode
+                            )
+                        } else {
+                            QueueQuickActionBar(
+                                queueCount = uiState.activeQueueItems.size,
+                                workingCount = uiState.workingCount,
+                                onEnterSelectMode = onEnterQueueSelectionMode,
+                                onClearAllQueue = onClearAllQueue
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    if (uiState.activeQueueItems.isEmpty()) {
+                        EmptyQueueState(
+                            hasHistoryItems = uiState.totalCount > 0,
+                            archivedCount = uiState.archivedCount,
+                            failedCount = uiState.failedCount,
+                            compact = true,
+                            onPasteClipboard = onPasteClipboard,
+                            onImportFile = onImportFile,
+                            onOpenToolsCdx = onOpenToolsCdx,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("archive_queue_list"),
+                            contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            items(
+                                items = uiState.activeQueueItems,
+                                key = { it.id }
+                            ) { item ->
+                                val isSelected = item.id in uiState.selectedQueueIds
+                                ArchiveQueueCard(
+                                    item = item,
+                                    position = uiState.itemPositions[item.id] ?: 0,
+                                    totalCount = uiState.totalCount,
+                                    onCardClick = {
+                                        if (uiState.isQueueSelectionMode) {
+                                            onToggleQueueSelection(item.id)
+                                        } else {
+                                            onItemClick(item.id)
+                                        }
+                                    },
+                                    onCardLongPress = {
+                                        if (uiState.isQueueSelectionMode) {
+                                            onToggleQueueSelection(item.id)
+                                        } else {
+                                            onItemLongPress(item.id)
+                                        }
+                                    },
+                                    selectionMode = uiState.isQueueSelectionMode,
+                                    isSelected = isSelected,
+                                    onCopySnapshot = onCopySnapshot,
+                                    onOpenSnapshot = onOpenSnapshot,
+                                    onRetryItem = onRetryItem,
+                                    onRemoveItem = onRemoveItem,
+                                    onCopyJobId = onCopyJobId,
+                                    activeWorkStatus = uiState.workStatus,
+                                    modifier = Modifier.animateItem(
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Sleek single-strip live batch HUD (only visible once URLs exist)
+            AnimatedVisibility(
+                visible = uiState.totalCount > 0,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                LiveStatusStrip(
+                    uiState = uiState,
+                    onJumpToHistoryFilter = onJumpToHistoryFilter,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            // Queue Command Bar: single-click Clear Queue + Multi-Select Delete
+            AnimatedVisibility(
+                visible = uiState.activeQueueItems.isNotEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                AnimatedContent(
+                    targetState = uiState.isQueueSelectionMode,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "queue_command_bar",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                ) { selecting ->
+                    if (selecting) {
+                        QueueSelectionHeaderBar(
+                            selectedCount = uiState.selectedQueueIds.size,
+                            totalQueueCount = uiState.activeQueueItems.size,
+                            onSelectAll = onSelectAllQueue,
+                            onExit = onExitQueueSelectionMode
+                        )
+                    } else {
+                        QueueQuickActionBar(
+                            queueCount = uiState.activeQueueItems.size,
+                            workingCount = uiState.workingCount,
+                            onEnterSelectMode = onEnterQueueSelectionMode,
+                            onClearAllQueue = onClearAllQueue
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (uiState.activeQueueItems.isEmpty()) {
+                    EmptyQueueState(
+                        hasHistoryItems = uiState.totalCount > 0,
+                        archivedCount = uiState.archivedCount,
+                        failedCount = uiState.failedCount,
+                        compact = false,
+                        onPasteClipboard = onPasteClipboard,
+                        onImportFile = onImportFile,
+                        onOpenToolsCdx = onOpenToolsCdx,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("archive_queue_list"),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 4.dp,
+                            bottom = 10.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        items(
+                            items = uiState.activeQueueItems,
+                            key = { it.id }
+                        ) { item ->
+                            val isSelected = item.id in uiState.selectedQueueIds
+                            ArchiveQueueCard(
+                                item = item,
+                                position = uiState.itemPositions[item.id] ?: 0,
+                                totalCount = uiState.totalCount,
+                                onCardClick = {
+                                    if (uiState.isQueueSelectionMode) {
+                                        onToggleQueueSelection(item.id)
+                                    } else {
+                                        onItemClick(item.id)
+                                    }
+                                },
+                                onCardLongPress = {
+                                    if (uiState.isQueueSelectionMode) {
+                                        onToggleQueueSelection(item.id)
+                                    } else {
+                                        onItemLongPress(item.id)
+                                    }
+                                },
+                                selectionMode = uiState.isQueueSelectionMode,
+                                isSelected = isSelected,
+                                onCopySnapshot = onCopySnapshot,
+                                onOpenSnapshot = onOpenSnapshot,
+                                onRetryItem = onRetryItem,
+                                onRemoveItem = onRemoveItem,
+                                onCopyJobId = onCopyJobId,
+                                activeWorkStatus = uiState.workStatus,
+                                modifier = Modifier.animateItem(
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            ArchiveDockOrSelectionBar(
+                uiState = uiState,
+                horizontalPadding = 16.dp,
+                onExitQueueSelectionMode = onExitQueueSelectionMode,
+                onDeleteSelectedQueue = onDeleteSelectedQueue,
+                onInputTextChanged = onInputTextChanged,
+                onPasteClipboard = onPasteClipboard,
+                onAddUrls = onAddUrls,
+                onImportFile = onImportFile,
+                onOpenSettings = onOpenSettings,
+                onStartBatch = onStartBatch,
+                onPauseBatch = onPauseBatch,
+                onResumeBatch = onResumeBatch,
+                onCancelBatch = onCancelBatch,
+                onRetryFailed = onRetryFailed
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArchiveDockOrSelectionBar(
+    uiState: MainUiState,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    onExitQueueSelectionMode: () -> Unit,
+    onDeleteSelectedQueue: () -> Unit,
+    onInputTextChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onAddUrls: () -> Unit,
+    onImportFile: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onStartBatch: () -> Unit,
+    onPauseBatch: () -> Unit,
+    onResumeBatch: () -> Unit,
+    onCancelBatch: () -> Unit,
+    onRetryFailed: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    AnimatedContent(
+        targetState = uiState.isQueueSelectionMode,
+        transitionSpec = {
+            fadeIn(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) togetherWith fadeOut()
+        },
+        label = "archive_bottom_dock"
+    ) { selecting ->
+        if (selecting) {
+            val count = uiState.selectedQueueIds.size
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding),
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceObsidian,
+                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onExitQueueSelectionMode()
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("queue_cancel_select_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDeleteSelectedQueue()
+                        },
+                        enabled = count > 0,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("queue_delete_selected_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.coralError,
+                            contentColor = Color.White,
+                            disabledContainerColor = ext.surfaceElevated,
+                            disabledContentColor = ext.textMuted
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (count > 0) "Delete $count Selected" else "Tap URLs to Select",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        } else {
+            ThumbControlDock(
+                uiState = uiState,
+                onInputTextChanged = onInputTextChanged,
+                onPasteClipboard = onPasteClipboard,
+                onAddUrls = onAddUrls,
+                onImportFile = onImportFile,
+                onOpenSettings = onOpenSettings,
+                onStartBatch = onStartBatch,
+                onPauseBatch = onPauseBatch,
+                onResumeBatch = onResumeBatch,
+                onCancelBatch = onCancelBatch,
+                onRetryFailed = onRetryFailed,
+                horizontalPadding = horizontalPadding
+            )
         }
     }
 }
@@ -1028,6 +1261,7 @@ private fun EmptyQueueState(
     hasHistoryItems: Boolean,
     archivedCount: Int,
     failedCount: Int,
+    compact: Boolean = false,
     onPasteClipboard: () -> Unit,
     onImportFile: () -> Unit,
     onOpenToolsCdx: () -> Unit,
@@ -1038,15 +1272,16 @@ private fun EmptyQueueState(
 
     Column(
         modifier = modifier
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = if (compact) 8.dp else 18.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(152.dp),
-            shape = RoundedCornerShape(24.dp),
+                .height(if (compact) 112.dp else 142.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.background,
             border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.22f))
         ) {

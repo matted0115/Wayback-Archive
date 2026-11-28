@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -76,7 +75,7 @@ fun TopHeaderBar(
     uiState: MainUiState,
     onOpenCredentials: () -> Unit,
     onOpenSettings: () -> Unit,
-    onJumpToHistoryFilter: (HistoryFilter) -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
@@ -87,41 +86,36 @@ fun TopHeaderBar(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(top = 14.dp, bottom = 8.dp)
+            .padding(horizontal = if (compact) 16.dp else 20.dp)
+            .padding(
+                top = if (compact) 6.dp else 10.dp,
+                bottom = if (compact) 4.dp else 6.dp
+            )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                AnimatedContent(
-                    targetState = uiState.activeTab,
-                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
-                    label = "header_title"
-                ) { tab ->
-                    Text(
-                        text = when (tab) {
-                            AppTab.ARCHIVE -> stringResource(R.string.app_name)
-                            AppTab.HISTORY -> stringResource(R.string.tab_history)
-                            AppTab.TOOLS -> stringResource(R.string.tab_tools)
-                        },
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
+            AnimatedContent(
+                targetState = uiState.activeTab,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                label = "header_title",
+                modifier = Modifier.weight(1f)
+            ) { tab ->
                 Text(
-                    text = when (uiState.activeTab) {
-                        AppTab.ARCHIVE -> stringResource(R.string.header_subtitle)
-                        AppTab.HISTORY -> "${uiState.totalCount} total · Tap any item for full details"
-                        AppTab.TOOLS -> stringResource(R.string.tools_header_subtitle)
+                    text = when (tab) {
+                        AppTab.ARCHIVE -> stringResource(R.string.app_name)
+                        AppTab.HISTORY -> stringResource(R.string.tab_history)
+                        AppTab.TOOLS -> stringResource(R.string.tab_tools)
                     },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = if (compact) {
+                        MaterialTheme.typography.headlineSmall
+                    } else {
+                        MaterialTheme.typography.headlineMedium
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -195,7 +189,7 @@ fun TopHeaderBar(
                     color = ext.surfaceObsidian,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (hasActiveOptions) ext.cyanAccent.copy(alpha = 0.45f) else ext.hairlineBorder
+                        color = if (hasActiveOptions) ext.cyanAccent.copy(alpha = 0.5f) else ext.hairlineBorder
                     )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -223,7 +217,7 @@ fun TopHeaderBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp)
+                    .padding(top = 8.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -231,51 +225,40 @@ fun TopHeaderBar(
                     }
                     .testTag("missing_keys_banner"),
                 shape = RoundedCornerShape(14.dp),
-                color = ext.amberContainer.copy(alpha = 0.7f),
+                color = ext.amberContainer.copy(alpha = 0.72f),
                 border = BorderStroke(1.dp, ext.amberAccent.copy(alpha = 0.45f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = null,
                         tint = ext.amberAccent,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = stringResource(R.string.credentials_missing_banner),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
-
-        AnimatedVisibility(
-            visible = uiState.activeTab == AppTab.ARCHIVE && uiState.totalCount > 0,
-            enter = fadeIn() + expandVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            ),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            BatchProgressSummaryCard(
-                uiState = uiState,
-                onJumpToHistoryFilter = onJumpToHistoryFilter,
-                modifier = Modifier.padding(top = 12.dp)
-            )
-        }
     }
 }
 
+/**
+ * Ultra-clean, single-strip live batch status HUD (~54dp) that shows live submission/rate-limit
+ * status, throughput, and tappable Archived / Failed counts without cramping the URL queue.
+ */
 @Composable
-private fun BatchProgressSummaryCard(
+fun LiveStatusStrip(
     uiState: MainUiState,
     onJumpToHistoryFilter: (HistoryFilter) -> Unit,
     modifier: Modifier = Modifier
@@ -288,10 +271,9 @@ private fun BatchProgressSummaryCard(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "batch_progress"
+        label = "strip_progress"
     )
 
-    // Smooth foreground-only countdown (zero background battery wakeups)
     var liveRemainingSeconds by remember(uiState.workStatus.cooldownUntilMs) {
         mutableIntStateOf(
             ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis()) / 1000L)
@@ -310,40 +292,16 @@ private fun BatchProgressSummaryCard(
         }
     }
 
-    // Smooth foreground-only elapsed timer while capturing on Wayback
-    var liveElapsedSeconds by remember(uiState.workStatus.processingStartedMs) {
-        mutableIntStateOf(
-            if (uiState.workStatus.processingStartedMs > 0L) {
-                ((System.currentTimeMillis() - uiState.workStatus.processingStartedMs) / 1000L)
-                    .toInt()
-                    .coerceAtLeast(0)
-            } else {
-                0
-            }
-        )
-    }
-    LaunchedEffect(uiState.workStatus.processingStartedMs, uiState.workStatus.phase, uiState.isBatchActive) {
-        while (uiState.isBatchActive &&
-            uiState.workStatus.phase == BatchArchiveWorker.PHASE_PROCESSING &&
-            uiState.workStatus.processingStartedMs > 0L
-        ) {
-            liveElapsedSeconds = ((System.currentTimeMillis() - uiState.workStatus.processingStartedMs) / 1000L)
-                .toInt()
-                .coerceAtLeast(0)
-            delay(1_000L)
-        }
-    }
-
     val pulseAlpha = if (uiState.isBatchActive) {
-        val pulseTransition = rememberInfiniteTransition(label = "live_pulse")
-        val anim by pulseTransition.animateFloat(
+        val pulse = rememberInfiniteTransition(label = "strip_pulse")
+        val anim by pulse.animateFloat(
             initialValue = 0.35f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                animation = tween(800, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "pulse_alpha"
+            label = "strip_pulse_alpha"
         )
         anim
     } else {
@@ -354,36 +312,32 @@ private fun BatchProgressSummaryCard(
     val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
         phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
         phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ||
-        phase == BatchArchiveWorker.PHASE_RETRYING ||
         uiState.workStatus.isEnqueued
 
     val statusText = when {
         uiState.workStatus.isEnqueued || phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ->
-            "Offline · auto-resumes when connected"
+            "Offline · auto-resumes on reconnect"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
-            "Adaptive cooldown · ${liveRemainingSeconds}s"
-        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
-            "Checking SPN2 slot · ${liveRemainingSeconds}s"
-        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RETRYING && liveRemainingSeconds > 0 ->
-            "Auto-retry in ${liveRemainingSeconds}s · #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
-        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
-            "Next in ${liveRemainingSeconds}s · #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
-        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
-            val activeJobs = uiState.workStatus.activeJobCount.coerceAtLeast(1)
-            val embeds = uiState.workStatus.embedsCaptured
-            val resPart = if (embeds > 0) " · $embeds res" else ""
-            val elapsedPart = if (liveElapsedSeconds > 0) " · ${liveElapsedSeconds}s" else ""
-            if (activeJobs > 1) {
-                "Capturing $activeJobs parallel$elapsedPart$resPart"
-            } else {
-                "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
-            }
+            "Rate limited · resuming in ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_SUBMITTING -> {
+            val updating = uiState.workingCount
+            if (updating > 0) "Submitting · $updating updating" else "Submitting to Wayback…"
         }
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
+            val updating = uiState.workStatus.activeJobCount.coerceAtLeast(uiState.workingCount).coerceAtLeast(1)
+            val nextNote = if (liveRemainingSeconds > 0 && uiState.queuedCount > 0) " · next ${liveRemainingSeconds}s" else ""
+            "$updating updating$nextNote"
+        }
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
+            "Next link in ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
-        uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · ${uiState.queuedCount} queued"
-        uiState.totalCount > 0 && !uiState.hasPendingWork -> "All ${uiState.totalCount} processed"
-        else -> "${uiState.queuedCount} queued · ${if (uiState.settings.smartAutoPace) "Auto " else ""}${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"
+        uiState.settings.isPaused && uiState.hasPendingWork ->
+            "Paused · ${uiState.queuedCount} left"
+        uiState.totalCount > 0 && !uiState.hasPendingWork ->
+            "Done · ${uiState.archivedCount} archived"
+        else ->
+            "${uiState.queuedCount} ready · ${uiState.settings.cooldownSeconds}s pace"
     }
 
     val indicatorColor = when {
@@ -395,261 +349,136 @@ private fun BatchProgressSummaryCard(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("live_status_strip"),
+        shape = RoundedCornerShape(16.dp),
         color = ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
-            brush = Brush.verticalGradient(
-                colors = when {
-                    isWarningPhase && uiState.isBatchActive -> listOf(
-                        ext.amberAccent.copy(alpha = 0.55f),
-                        ext.amberAccent.copy(alpha = 0.2f)
-                    )
-                    uiState.isBatchActive -> listOf(
-                        ext.cyanAccent.copy(alpha = 0.52f),
-                        ext.emeraldAccent.copy(alpha = 0.22f)
-                    )
-                    else -> listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
-                }
-            )
+            color = when {
+                isWarningPhase && uiState.isBatchActive -> ext.amberAccent.copy(alpha = 0.45f)
+                uiState.isBatchActive -> ext.cyanAccent.copy(alpha = 0.4f)
+                else -> ext.hairlineBorder
+            }
         )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (uiState.isBatchActive) {
-                        Modifier.ambientRadialGlow(
-                            color = indicatorColor,
-                            alpha = 0.14f,
-                            centerXFraction = 0.12f,
-                            centerYFraction = 0.3f
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ArchiveTelemetryRing(
-                    progress = animatedProgress,
-                    percentText = "${uiState.progressPercent}%",
-                    isActive = uiState.isBatchActive,
-                    isWarning = isWarningPhase,
-                    size = 54.dp
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .alpha(if (uiState.isBatchActive) pulseAlpha else 1f)
+                        .clip(CircleShape)
+                        .background(indicatorColor)
                 )
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .alpha(if (uiState.isBatchActive) pulseAlpha else 1f)
-                                    .clip(CircleShape)
-                                    .background(indicatorColor)
-                            )
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isWarningPhase && uiState.isBatchActive) {
-                                    ext.amberAccent
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        Text(
-                            text = "${uiState.resolvedCount}/${uiState.totalCount}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
-                            fontWeight = FontWeight.Bold,
-                            color = ext.cyanAccent
-                        )
-                    }
-
-                    // Live telemetry badges: equalizer lanes + throughput (urls/min) + adaptive pace
-                    if (uiState.workStatus.isRunning) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LaneActivityVisualizer(
-                                activeLanes = uiState.workStatus.activeJobCount.coerceAtLeast(1),
-                                maxLanes = uiState.settings.maxConcurrency,
-                                isActive = uiState.isBatchActive,
-                                isWarning = isWarningPhase
-                            )
-                            val rate = uiState.workStatus.urlsPerMinute
-                            if (rate > 0.1f) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = ext.emeraldContainer,
-                                    border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.35f))
-                                ) {
-                                    Text(
-                                        text = "${String.format(Locale.US, "%.1f", rate)}/min",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFamily
-                                        ),
-                                        color = ext.emeraldAccent,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            val paceMs = uiState.workStatus.effectivePaceMs
-                            if (paceMs > 0L) {
-                                val paceLabel = String.format(Locale.US, "%.1fs", paceMs / 1000.0)
-                                Surface(
-                                    shape = CircleShape,
-                                    color = ext.cyanContainer,
-                                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.35f))
-                                ) {
-                                    Text(
-                                        text = if (uiState.settings.smartAutoPace) "Auto $paceLabel" else "Pace $paceLabel",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFamily
-                                        ),
-                                        color = ext.cyanAccent,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (uiState.isBatchActive) {
-                        ActiveCaptureShimmerBar(
-                            accentColor = indicatorColor,
-                            secondaryColor = ext.emeraldAccent
-                        )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isWarningPhase && uiState.isBatchActive) {
+                        ext.amberAccent
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(ext.surfaceElevated)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(animatedProgress)
-                                    .fillMaxHeight()
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            colors = listOf(ext.cyanAccent, ext.emeraldAccent)
-                                        )
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                QuickStatLink(
-                    label = "Active",
-                    count = uiState.workingCount,
-                    accent = if (uiState.workingCount > 0) ext.cyanAccent else ext.textMuted,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onJumpToHistoryFilter(HistoryFilter.WORKING)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickStatLink(
-                    label = "Queued",
-                    count = uiState.queuedCount,
-                    accent = if (uiState.queuedCount > 0) ext.queuedSlate else ext.textMuted,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onJumpToHistoryFilter(HistoryFilter.QUEUED)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickStatLink(
-                    label = "Saved",
+                if (uiState.workStatus.isRunning && uiState.workStatus.urlsPerMinute > 0.1f) {
+                    Text(
+                        text = "${String.format(Locale.US, "%.1f", uiState.workStatus.urlsPerMinute)}/m",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = ext.cyanAccent
+                    )
+                }
+
+                // Tappable compact outcome chips (Archived & Failed)
+                CompactOutcomeChip(
                     count = uiState.archivedCount,
-                    accent = if (uiState.archivedCount > 0) ext.emeraldAccent else ext.textMuted,
+                    label = "Saved",
+                    accent = ext.emeraldAccent,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onJumpToHistoryFilter(HistoryFilter.SUCCESSFUL)
-                    },
-                    modifier = Modifier.weight(1f)
+                    }
                 )
-                QuickStatLink(
-                    label = "Failed",
-                    count = uiState.failedCount,
-                    accent = if (uiState.failedCount > 0) ext.coralError else ext.textMuted,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onJumpToHistoryFilter(HistoryFilter.FAILED)
-                    },
-                    modifier = Modifier.weight(1f)
+
+                if (uiState.failedCount > 0) {
+                    CompactOutcomeChip(
+                        count = uiState.failedCount,
+                        label = "Fail",
+                        accent = ext.coralError,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onJumpToHistoryFilter(HistoryFilter.FAILED)
+                        }
+                    )
+                }
+            }
+
+            // Sleek integrated 3dp bottom progress / live beam
+            if (uiState.isBatchActive) {
+                ActiveCaptureShimmerBar(
+                    accentColor = indicatorColor,
+                    secondaryColor = ext.emeraldAccent
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(ext.surfaceElevated)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedProgress)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(ext.cyanAccent, ext.emeraldAccent)
+                                )
+                            )
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun QuickStatLink(
-    label: String,
+private fun CompactOutcomeChip(
     count: Int,
+    label: String,
     accent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val ext = WaybackTheme.extendedColors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = ext.surfaceElevated.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, if (count > 0) accent.copy(alpha = 0.25f) else ext.hairlineBorder),
-        modifier = modifier.heightIn(min = 48.dp)
+        shape = CircleShape,
+        color = if (count > 0) accent.copy(alpha = 0.14f) else ext.surfaceElevated,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (count > 0) accent.copy(alpha = 0.35f) else ext.hairlineBorder
+        )
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            AnimatedCounterText(
-                count = count,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = accent
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = "$count $label",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = if (count > 0) accent else ext.textMuted,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }

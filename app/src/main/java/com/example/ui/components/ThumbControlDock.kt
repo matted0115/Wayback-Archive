@@ -7,8 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -51,13 +49,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.MainUiState
@@ -77,27 +75,27 @@ fun ThumbControlDock(
     onResumeBatch: () -> Unit,
     onCancelBatch: () -> Unit,
     onRetryFailed: () -> Unit,
+    horizontalPadding: Dp = 16.dp,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
     val detectedCount = uiState.detectedInputUrls.size
-    val showStatusStrip = detectedCount > 0 ||
-        uiState.settings.stripTrackingParams ||
+    val hasActiveBadges = uiState.settings.stripTrackingParams ||
         uiState.settings.captureOutlinks ||
         uiState.settings.skipRecentlyArchived
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(26.dp),
+            .padding(horizontal = horizontalPadding),
+        shape = RoundedCornerShape(22.dp),
         color = ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
                 colors = if (uiState.isBatchActive) {
-                    listOf(ext.cyanAccent.copy(alpha = 0.45f), ext.hairlineBorder)
+                    listOf(ext.cyanAccent.copy(alpha = 0.42f), ext.hairlineBorder)
                 } else {
                     listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
                 }
@@ -107,178 +105,187 @@ fun ThumbControlDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Subtle active-option pills + live detected-links badge
+            // Subtle option badges ONLY when optional filters are turned on
             AnimatedVisibility(
-                visible = showStatusStrip,
+                visible = hasActiveBadges,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (uiState.settings.captureOutlinks) {
-                            OptionActiveBadge(
-                                icon = Icons.Rounded.AccountTree,
-                                text = "Outlinks ON",
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenSettings()
-                                },
-                                testTag = "outlinks_active_pill"
-                            )
-                        }
-                        if (uiState.settings.stripTrackingParams) {
-                            OptionActiveBadge(
-                                icon = Icons.Rounded.FilterAlt,
-                                text = if (uiState.cleanedTrackingCount > 0) {
-                                    "Cleaned (${uiState.cleanedTrackingCount})"
-                                } else {
-                                    "Clean URLs ON"
-                                },
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenSettings()
-                                },
-                                testTag = "tracking_cleaner_active_pill"
-                            )
-                        }
-                        if (uiState.settings.skipRecentlyArchived) {
-                            OptionActiveBadge(
-                                icon = Icons.Rounded.Tune,
-                                text = "Skip 24h",
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenSettings()
-                                },
-                                testTag = "skip_recent_active_pill"
-                            )
-                        }
+                    if (uiState.settings.captureOutlinks) {
+                        OptionActiveBadge(
+                            icon = Icons.Rounded.AccountTree,
+                            text = "Outlinks",
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSettings()
+                            },
+                            testTag = "outlinks_active_pill"
+                        )
                     }
-
-                    AnimatedVisibility(
-                        visible = detectedCount > 0,
-                        enter = fadeIn() + scaleIn(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        ),
-                        exit = fadeOut() + scaleOut()
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ext.emeraldContainer,
-                            border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.45f)),
-                            modifier = Modifier.testTag("detected_links_badge")
-                        ) {
-                            Text(
-                                text = "$detectedCount ${if (detectedCount == 1) "link" else "links"}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ext.emeraldAccent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                    if (uiState.settings.stripTrackingParams) {
+                        OptionActiveBadge(
+                            icon = Icons.Rounded.FilterAlt,
+                            text = if (uiState.cleanedTrackingCount > 0) {
+                                "Clean (${uiState.cleanedTrackingCount})"
+                            } else {
+                                "Clean URLs"
+                            },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSettings()
+                            },
+                            testTag = "tracking_cleaner_active_pill"
+                        )
+                    }
+                    if (uiState.settings.skipRecentlyArchived) {
+                        OptionActiveBadge(
+                            icon = Icons.Rounded.Tune,
+                            text = "Skip 24h",
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSettings()
+                            },
+                            testTag = "skip_recent_active_pill"
+                        )
                     }
                 }
             }
 
-            // Straightforward multi-URL input box with one-tap Paste / Clear action
-            OutlinedTextField(
-                value = uiState.inputText,
-                onValueChange = onInputTextChanged,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 66.dp, max = 116.dp)
-                    .testTag("multi_url_input"),
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.input_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = ext.textMuted
-                    )
-                },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                maxLines = 4,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.background,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                    focusedBorderColor = ext.cyanAccent,
-                    unfocusedBorderColor = ext.hairlineBorderStrong,
-                    cursorColor = ext.cyanAccent
-                ),
-                trailingIcon = {
-                    if (uiState.inputText.isNotEmpty()) {
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onInputTextChanged("")
-                            },
-                            shape = CircleShape,
-                            color = ext.surfaceElevated,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(38.dp)
-                                .testTag("clear_input_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear input text",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onPasteClipboard()
-                            },
-                            shape = RoundedCornerShape(11.dp),
-                            color = ext.surfaceElevated,
-                            border = BorderStroke(1.dp, ext.hairlineBorderStrong),
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .height(38.dp)
-                                .testTag("paste_clipboard_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            // Compact Row 1: URL input (inline Paste/Clear) + Import .txt button right beside it
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = uiState.inputText,
+                    onValueChange = onInputTextChanged,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp, max = 94.dp)
+                        .testTag("multi_url_input"),
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.input_placeholder),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.textMuted,
+                            maxLines = 1
+                        )
+                    },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        focusedBorderColor = ext.cyanAccent,
+                        unfocusedBorderColor = ext.hairlineBorderStrong,
+                        cursorColor = ext.cyanAccent
+                    ),
+                    trailingIcon = {
+                        if (uiState.inputText.isNotEmpty()) {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onInputTextChanged("")
+                                },
+                                shape = CircleShape,
+                                color = ext.surfaceElevated,
+                                modifier = Modifier
+                                    .padding(end = 5.dp)
+                                    .size(34.dp)
+                                    .testTag("clear_input_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentPaste,
-                                    contentDescription = "Paste links from clipboard",
-                                    tint = ext.cyanAccent,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "Paste",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ext.cyanAccent
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear input text",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPasteClipboard()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = ext.surfaceElevated,
+                                border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                                modifier = Modifier
+                                    .padding(end = 5.dp)
+                                    .height(34.dp)
+                                    .testTag("paste_clipboard_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentPaste,
+                                        contentDescription = "Paste links from clipboard",
+                                        tint = ext.cyanAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Paste",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ext.cyanAccent
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            )
+                )
 
-            // Instant Queue CTA when valid URLs are detected
+                // Dedicated accessible 52dp Import .txt button
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onImportFile()
+                    },
+                    modifier = Modifier
+                        .size(52.dp)
+                        .testTag("import_file_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = ext.surfaceElevated,
+                    border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = "Import .txt file",
+                            tint = ext.cyanAccent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = ".txt",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Instant Queue CTA when valid URLs are detected in input
             AnimatedVisibility(
                 visible = detectedCount > 0,
                 enter = fadeIn() + expandVertically(
@@ -311,66 +318,14 @@ fun ThumbControlDock(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Save $detectedCount URL${if (detectedCount == 1) "" else "s"} to Queue",
+                        text = "Add $detectedCount URL${if (detectedCount == 1) "" else "s"} to Queue",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            // Simple utility row: Import .txt, Options (delay + outlinks + tracking filter), Retry
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DockActionChip(
-                    icon = Icons.Rounded.FileUpload,
-                    label = "Import .txt",
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onImportFile()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("import_file_button")
-                )
-
-                val effectiveLanes = if (uiState.settings.captureOutlinks) {
-                    minOf(uiState.settings.maxConcurrency, 2)
-                } else {
-                    uiState.settings.maxConcurrency
-                }
-                val pacePrefix = if (uiState.settings.smartAutoPace) "Auto " else ""
-                DockActionChip(
-                    icon = Icons.Rounded.Tune,
-                    label = "${pacePrefix}${uiState.settings.cooldownSeconds}s · ${effectiveLanes}x",
-                    accentColor = ext.cyanAccent,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenSettings()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cooldown_chip_button")
-                )
-
-                if (uiState.failedCount > 0) {
-                    DockActionChip(
-                        icon = Icons.Rounded.Refresh,
-                        label = "Retry (${uiState.failedCount})",
-                        accentColor = ext.amberAccent,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onRetryFailed()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("retry_failed_button")
-                    )
-                }
-            }
-
-            // Bold primary Start / Pause / Resume / Stop button
+            // Clean Primary Transport Row: Start/Pause/Resume + Stop + Retry Failed (when failed > 0)
             val transportMode = when {
                 uiState.isBatchActive -> TransportMode.RUNNING
                 uiState.settings.isPaused && uiState.hasPendingWork -> TransportMode.PAUSED
@@ -389,12 +344,13 @@ fun ThumbControlDock(
                 },
                 label = "transport_bar"
             ) { mode ->
-                when (mode) {
-                    TransportMode.RUNNING -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when (mode) {
+                        TransportMode.RUNNING -> {
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -402,9 +358,9 @@ fun ThumbControlDock(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(54.dp)
+                                    .height(50.dp)
                                     .testTag("pause_batch_button"),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(15.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ext.amberAccent,
                                     contentColor = MaterialTheme.colorScheme.onTertiary
@@ -413,9 +369,9 @@ fun ThumbControlDock(
                                 Icon(
                                     imageVector = Icons.Rounded.Pause,
                                     contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = stringResource(R.string.pause_batch_action),
                                     style = MaterialTheme.typography.titleSmall,
@@ -429,34 +385,29 @@ fun ThumbControlDock(
                                     onCancelBatch()
                                 },
                                 modifier = Modifier
-                                    .height(54.dp)
+                                    .height(50.dp)
                                     .testTag("cancel_batch_button"),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(15.dp),
                                 border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = ext.coralError
                                 ),
-                                contentPadding = PaddingValues(horizontal = 18.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Stop,
                                     contentDescription = stringResource(R.string.cancel_batch_action),
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = stringResource(R.string.cancel_batch_action),
-                                    style = MaterialTheme.typography.titleSmall
+                                    style = MaterialTheme.typography.labelLarge
                                 )
                             }
                         }
-                    }
 
-                    TransportMode.PAUSED -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        TransportMode.PAUSED -> {
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -464,9 +415,9 @@ fun ThumbControlDock(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(54.dp)
+                                    .height(50.dp)
                                     .testTag("resume_batch_button"),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(15.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ext.cyanAccent,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -475,9 +426,9 @@ fun ThumbControlDock(
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = "${stringResource(R.string.resume_batch_action)} (${uiState.queuedCount})",
                                     style = MaterialTheme.typography.titleSmall,
@@ -491,58 +442,93 @@ fun ThumbControlDock(
                                     onCancelBatch()
                                 },
                                 modifier = Modifier
-                                    .height(54.dp)
+                                    .height(50.dp)
                                     .testTag("cancel_paused_button"),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(15.dp),
                                 border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = ext.coralError
                                 ),
-                                contentPadding = PaddingValues(horizontal = 18.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp)
                             ) {
                                 Text(
                                     text = stringResource(R.string.cancel_batch_action),
-                                    style = MaterialTheme.typography.titleSmall
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+
+                        TransportMode.IDLE -> {
+                            val canStart = uiState.queuedCount > 0 || uiState.workingCount > 0
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onStartBatch()
+                                },
+                                enabled = canStart,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("start_batch_button"),
+                                shape = RoundedCornerShape(15.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ext.cyanAccent,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    disabledContainerColor = ext.surfaceElevated,
+                                    disabledContentColor = ext.textMuted
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (canStart) {
+                                        "${stringResource(R.string.start_batch_action)} · ${uiState.queuedCount + uiState.workingCount}"
+                                    } else {
+                                        stringResource(R.string.start_batch_action)
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
                     }
 
-                    TransportMode.IDLE -> {
-                        val canStart = uiState.queuedCount > 0 || uiState.workingCount > 0
-                        Button(
+                    // One-tap Re-add / Retry Failed button whenever failed links exist
+                    if (uiState.failedCount > 0) {
+                        Surface(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onStartBatch()
+                                onRetryFailed()
                             },
-                            enabled = canStart,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("start_batch_button"),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ext.cyanAccent,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                disabledContainerColor = ext.surfaceElevated,
-                                disabledContentColor = ext.textMuted
-                            )
+                                .height(50.dp)
+                                .testTag("retry_failed_button"),
+                            shape = RoundedCornerShape(15.dp),
+                            color = ext.amberContainer.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, ext.amberAccent.copy(alpha = 0.55f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (canStart) {
-                                    "${stringResource(R.string.start_batch_action)} · ${uiState.queuedCount + uiState.workingCount}"
-                                } else {
-                                    stringResource(R.string.start_batch_action)
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Retry failed links",
+                                    tint = ext.amberAccent,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Retry ${uiState.failedCount}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ext.amberAccent
+                                )
+                            }
                         }
                     }
                 }
@@ -573,7 +559,7 @@ private fun OptionActiveBadge(
         modifier = Modifier.testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -581,50 +567,12 @@ private fun OptionActiveBadge(
                 imageVector = icon,
                 contentDescription = null,
                 tint = ext.cyanAccent,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(12.dp)
             )
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
                 color = ext.cyanAccent
-            )
-        }
-    }
-}
-
-@Composable
-private fun DockActionChip(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    accentColor: Color = MaterialTheme.colorScheme.onSurface
-) {
-    val ext = WaybackTheme.extendedColors
-    Surface(
-        onClick = onClick,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = ext.surfaceElevated,
-        border = BorderStroke(1.dp, ext.hairlineBorderStrong)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(17.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = accentColor,
-                maxLines = 1
             )
         }
     }

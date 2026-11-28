@@ -13,12 +13,12 @@ data class BatchSettings(
     companion object {
         const val MIN_COOLDOWN_SECONDS = 1
         const val MAX_COOLDOWN_SECONDS = 60
-        // Optimal 4s smooth spacing + 4 parallel lanes maximizes sustained SPN2 throughput
-        // (~14 URLs/min continuously) without triggering SPN2's 80s burst rate-limit penalty.
+        // Smooth 4s submission spacing with decoupled background status tracking keeps
+        // new URLs submitting continuously without waiting on slow SPN2 status updates.
         const val DEFAULT_COOLDOWN_SECONDS = 4
 
         const val MIN_CONCURRENCY = 1
-        const val MAX_CONCURRENCY = 10
-        const val DEFAULT_CONCURRENCY = 4
+        const val MAX_CONCURRENCY = 15
+        const val DEFAULT_CONCURRENCY = 8
     }
 }

@@ -73,7 +73,7 @@ fun ItemDetailBottomSheet(
     val activityExplanation = when (item.status) {
         ArchiveStatus.QUEUED -> "Waiting in persistent queue at position #$position of $totalCount."
         ArchiveStatus.SUBMITTING -> "Sending capture request to web.archive.org SPN2 API…"
-        ArchiveStatus.PROCESSING -> "Wayback Machine is actively capturing and verifying the snapshot."
+        ArchiveStatus.PROCESSING -> "Submitted to Wayback Machine — status updates asynchronously in the background."
         ArchiveStatus.ARCHIVED -> "Archived permanently on the Internet Archive Wayback Machine."
         ArchiveStatus.FAILED -> "Capture failed after attempt #${item.retryCount.coerceAtLeast(1)}."
     }

@@ -210,8 +210,8 @@ fun ArchiveQueueCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 13.dp, end = 8.dp, top = 11.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(start = 12.dp, end = 6.dp, top = 9.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Top row: selection circle + #position + status pill + timestamp + single-click actions
                 Row(
@@ -451,22 +451,22 @@ fun ArchiveQueueCard(
                             !workerIsRunning -> "Paused · tap Start or Retry to resume"
                             item.status == ArchiveStatus.PROCESSING -> {
                                 val embeds = if (isLiveActiveCard) activeWorkStatus.embedsCaptured else 0
-                                val resSuffix = if (embeds > 0) " · $embeds resources" else ""
-                                val timerPrefix = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "starting"
-                                if (elapsedSeconds >= 70) {
-                                    "Capturing on Wayback ($timerPrefix · checking snapshot)$resSuffix"
+                                val resSuffix = if (embeds > 0) " · $embeds res" else ""
+                                val timerPrefix = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "just sent"
+                                if (elapsedSeconds >= 55) {
+                                    "Submitted ($timerPrefix) · verifying snapshot$resSuffix"
                                 } else {
-                                    "Capturing on Wayback ($timerPrefix)$resSuffix"
+                                    "Submitted ($timerPrefix) · updating in background$resSuffix"
                                 }
                             }
-                            else -> "Submitting capture request to SPN2…"
+                            else -> "Sending URL to Wayback…"
                         }
                         Text(
                             text = liveLine,
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
                                 !workerIsRunning -> ext.queuedSlate
-                                item.status == ArchiveStatus.PROCESSING -> ext.amberAccent.copy(alpha = 0.94f)
+                                item.status == ArchiveStatus.PROCESSING -> ext.cyanAccent.copy(alpha = 0.92f)
                                 else -> ext.cyanAccent.copy(alpha = 0.92f)
                             },
                             maxLines = 1,
@@ -540,21 +540,21 @@ private fun StatusPill(status: ArchiveStatus) {
                 isAnimated = false
             )
             ArchiveStatus.SUBMITTING -> PillVisuals(
-                label = "Submitting",
+                label = "Sending",
                 accent = ext.cyanAccent,
                 container = ext.cyanContainer,
                 icon = Icons.Rounded.Sync,
                 isAnimated = true
             )
             ArchiveStatus.PROCESSING -> PillVisuals(
-                label = "Capturing",
+                label = "Submitted",
                 accent = ext.amberAccent,
                 container = ext.amberContainer,
                 icon = Icons.Rounded.HourglassTop,
                 isAnimated = true
             )
             ArchiveStatus.ARCHIVED -> PillVisuals(
-                label = "Saved",
+                label = "Archived",
                 accent = ext.emeraldAccent,
                 container = ext.emeraldContainer,
                 icon = Icons.Rounded.CheckCircle,

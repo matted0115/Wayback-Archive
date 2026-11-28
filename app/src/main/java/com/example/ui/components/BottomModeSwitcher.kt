@@ -14,15 +14,19 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.History
@@ -77,7 +81,7 @@ fun BottomModeSwitcher(
                 )
             )
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 7.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -96,7 +100,7 @@ fun BottomModeSwitcher(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(5.dp),
+                    .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ModePillButton(
@@ -148,6 +152,175 @@ fun BottomModeSwitcher(
     }
 }
 
+/**
+ * Sleek AMOLED left Navigation Rail for Landscape & wide screens so 100% of vertical
+ * screen height stays dedicated to the URL queue, controls, and history list.
+ */
+@Composable
+fun SideModeRail(
+    activeTab: AppTab,
+    pendingCount: Int,
+    totalHistoryCount: Int,
+    isWorking: Boolean,
+    onSelectTab: (AppTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(80.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxHeight(),
+            shape = RoundedCornerShape(24.dp),
+            color = ext.surfaceObsidian,
+            border = BorderStroke(1.dp, ext.hairlineBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = 5.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                RailPillButton(
+                    icon = Icons.Rounded.Archive,
+                    label = stringResource(R.string.tab_archive),
+                    badgeCount = pendingCount,
+                    showLivePulse = false,
+                    selected = activeTab == AppTab.ARCHIVE,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(AppTab.ARCHIVE)
+                    },
+                    modifier = Modifier.testTag("tab_archive_button")
+                )
+
+                RailPillButton(
+                    icon = Icons.Rounded.History,
+                    label = stringResource(R.string.tab_history),
+                    badgeCount = totalHistoryCount,
+                    showLivePulse = isWorking,
+                    selected = activeTab == AppTab.HISTORY,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(AppTab.HISTORY)
+                    },
+                    modifier = Modifier.testTag("tab_history_button")
+                )
+
+                RailPillButton(
+                    icon = Icons.Rounded.TravelExplore,
+                    label = stringResource(R.string.tab_tools),
+                    badgeCount = 0,
+                    showLivePulse = false,
+                    selected = activeTab == AppTab.TOOLS,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(AppTab.TOOLS)
+                    },
+                    modifier = Modifier.testTag("tab_tools_button")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailPillButton(
+    icon: ImageVector,
+    label: String,
+    badgeCount: Int,
+    showLivePulse: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) ext.cyanContainer else Color.Transparent,
+        label = "rail_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "rail_fg"
+    )
+    val pulseAlpha = if (showLivePulse) {
+        val pulse = rememberInfiniteTransition(label = "rail_live")
+        val anim by pulse.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(750, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "rail_pulse"
+        )
+        anim
+    } else {
+        1f
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .width(58.dp)
+            .height(62.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f)) else null
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(contentAlignment = Alignment.TopEnd) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                if (showLivePulse) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .alpha(pulseAlpha)
+                            .clip(CircleShape)
+                            .background(ext.cyanAccent)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (badgeCount > 0) {
+                Text(
+                    text = if (badgeCount > 999) "999+" else badgeCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) ext.cyanAccent else ext.textMuted,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ModePillButton(
     icon: ImageVector,
@@ -172,7 +345,7 @@ private fun ModePillButton(
         label = "tab_fg"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 0.96f,
+        targetValue = if (selected) 1.06f else 0.96f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -198,7 +371,7 @@ private fun ModePillButton(
 
     Surface(
         onClick = onClick,
-        modifier = modifier.height(50.dp),
+        modifier = modifier.height(48.dp),
         shape = CircleShape,
         color = containerColor,
         border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f)) else null
@@ -226,7 +399,7 @@ private fun ModePillButton(
                 overflow = TextOverflow.Ellipsis
             )
             if (showLivePulse) {
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .size(6.dp)

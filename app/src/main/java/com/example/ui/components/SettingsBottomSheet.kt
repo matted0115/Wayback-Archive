@@ -141,13 +141,13 @@ fun SettingsBottomSheet(
                     ) {
                         SpeedPresetPill(
                             title = "Auto-Max",
-                            subtitle = "4s · 4 lanes · Smart",
-                            selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 4 && settings.smartAutoPace,
+                            subtitle = "4s · 8 lanes · Smart",
+                            selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 8 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 cooldownSlider = 4
-                                lanesSlider = 4
-                                onApplySpeedPreset(4, 4, true)
+                                lanesSlider = 8
+                                onApplySpeedPreset(4, 8, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -155,13 +155,13 @@ fun SettingsBottomSheet(
                         )
                         SpeedPresetPill(
                             title = "Swift",
-                            subtitle = "3s · 6 lanes · Smart",
-                            selected = settings.cooldownSeconds == 3 && settings.maxConcurrency == 6 && settings.smartAutoPace,
+                            subtitle = "3s · 12 lanes · Smart",
+                            selected = settings.cooldownSeconds == 3 && settings.maxConcurrency == 12 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 cooldownSlider = 3
-                                lanesSlider = 6
-                                onApplySpeedPreset(3, 6, true)
+                                lanesSlider = 12
+                                onApplySpeedPreset(3, 12, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -175,13 +175,13 @@ fun SettingsBottomSheet(
                     ) {
                         SpeedPresetPill(
                             title = "Steady",
-                            subtitle = "6s · 3 lanes · Smart",
-                            selected = settings.cooldownSeconds == 6 && settings.maxConcurrency == 3 && settings.smartAutoPace,
+                            subtitle = "5s · 5 lanes · Smart",
+                            selected = settings.cooldownSeconds == 5 && settings.maxConcurrency == 5 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 6
-                                lanesSlider = 3
-                                onApplySpeedPreset(6, 3, true)
+                                cooldownSlider = 5
+                                lanesSlider = 5
+                                onApplySpeedPreset(5, 5, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -189,13 +189,13 @@ fun SettingsBottomSheet(
                         )
                         SpeedPresetPill(
                             title = "Gentle",
-                            subtitle = "10s · 1 lane · Manual",
-                            selected = settings.cooldownSeconds == 10 && settings.maxConcurrency == 1,
+                            subtitle = "8s · 2 lanes · Manual",
+                            selected = settings.cooldownSeconds == 8 && settings.maxConcurrency == 2,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 10
-                                lanesSlider = 1
-                                onApplySpeedPreset(10, 1, false)
+                                cooldownSlider = 8
+                                lanesSlider = 2
+                                onApplySpeedPreset(8, 2, false)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -203,14 +203,14 @@ fun SettingsBottomSheet(
                         )
                     }
 
-                    // Concurrent Pipeline Lanes Slider (1x - 10x)
+                    // Concurrent Active Tracked Submissions Slider (1x - 15x)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Parallel SPN2 Lanes",
+                            text = "Background Tracking Lanes",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -220,7 +220,7 @@ fun SettingsBottomSheet(
                             border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = "${lanesSlider}x Parallel",
+                                text = "${lanesSlider}x Active",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ext.cyanAccent,
@@ -230,7 +230,7 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Captures up to 10 URLs simultaneously with single-request batch polling and smart auto-throttling if SPN2 is busy.",
+                        text = "Submits new links without waiting for slow Wayback status updates. Submitted links update asynchronously in batches and auto-retry on HTTP 429.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -272,12 +272,12 @@ fun SettingsBottomSheet(
                             color = ext.textMuted
                         )
                         Text(
-                            text = "4x (Optimal)",
+                            text = "8x (Optimal)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
                         )
                         Text(
-                            text = "10x (Max)",
+                            text = "15x (Max)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.textMuted
                         )
