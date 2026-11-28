@@ -11,14 +11,14 @@ data class BatchSettings(
     val isPaused: Boolean = false
 ) {
     companion object {
-        const val MIN_COOLDOWN_SECONDS = 1
+        const val MIN_COOLDOWN_SECONDS = 0
         const val MAX_COOLDOWN_SECONDS = 60
-        // Smooth 4s submission spacing with decoupled background status tracking keeps
-        // new URLs submitting continuously without waiting on slow SPN2 status updates.
-        const val DEFAULT_COOLDOWN_SECONDS = 4
+        // Fast 1s slot-driven dispatch fills open SPN2 server slots immediately without
+        // waiting for slow /save/status completions, backing off only on real HTTP 429.
+        const val DEFAULT_COOLDOWN_SECONDS = 1
 
         const val MIN_CONCURRENCY = 1
-        const val MAX_CONCURRENCY = 15
-        const val DEFAULT_CONCURRENCY = 8
+        const val MAX_CONCURRENCY = 25
+        const val DEFAULT_CONCURRENCY = 12
     }
 }

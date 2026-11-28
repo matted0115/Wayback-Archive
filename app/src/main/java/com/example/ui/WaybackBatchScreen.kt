@@ -87,7 +87,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1091,19 +1090,32 @@ private fun QueueQuickActionBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = if (workingCount > 0) {
-                "Queue · $queueCount ($workingCount active)"
-            } else {
-                "Queue · $queueCount link${if (queueCount == 1) "" else "s"}"
-            },
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            if (workingCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(ext.cyanAccent)
+                )
+            }
+            Text(
+                text = if (workingCount > 0) {
+                    "Queue · $queueCount ($workingCount live)"
+                } else {
+                    "Queue · $queueCount"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -1113,13 +1125,13 @@ private fun QueueQuickActionBar(
                 },
                 shape = CircleShape,
                 color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                border = BorderStroke(1.dp, ext.hairlineBorder),
                 modifier = Modifier
-                    .height(40.dp)
+                    .height(38.dp)
                     .testTag("queue_select_mode_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 13.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1127,7 +1139,7 @@ private fun QueueQuickActionBar(
                         imageVector = Icons.Rounded.CheckBox,
                         contentDescription = "Select queue items",
                         tint = ext.cyanAccent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "Select",
@@ -1143,14 +1155,14 @@ private fun QueueQuickActionBar(
                     onClearAllQueue()
                 },
                 shape = CircleShape,
-                color = ext.coralErrorContainer.copy(alpha = 0.78f),
-                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.48f)),
+                color = ext.coralErrorContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.34f)),
                 modifier = Modifier
-                    .height(40.dp)
+                    .height(38.dp)
                     .testTag("queue_clear_all_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 13.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1158,10 +1170,10 @@ private fun QueueQuickActionBar(
                         imageVector = Icons.Rounded.DeleteSweep,
                         contentDescription = "Delete all queued URLs",
                         tint = ext.coralError,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "Clear Queue",
+                        text = "Clear",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = ext.coralError
@@ -1188,8 +1200,8 @@ private fun QueueSelectionHeaderBar(
             .fillMaxWidth()
             .testTag("queue_selection_context_bar"),
         shape = RoundedCornerShape(18.dp),
-        color = ext.cyanContainer.copy(alpha = 0.48f),
-        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.55f))
+        color = ext.cyanContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.50f))
     ) {
         Row(
             modifier = Modifier
@@ -1273,17 +1285,17 @@ private fun EmptyQueueState(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = if (compact) 8.dp else 18.dp, vertical = 8.dp),
+            .padding(horizontal = if (compact) 6.dp else 18.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (compact) 112.dp else 142.dp),
+                .height(if (compact) 118.dp else 156.dp),
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.22f))
+            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Image(
@@ -1292,7 +1304,7 @@ private fun EmptyQueueState(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(22.dp))
                 )
                 Box(
                     modifier = Modifier
@@ -1300,8 +1312,8 @@ private fun EmptyQueueState(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.12f),
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.08f),
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.86f)
                                 )
                             )
                         )
@@ -1311,48 +1323,31 @@ private fun EmptyQueueState(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ext.cyanContainer.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "SPN2 ADAPTIVE ENGINE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.cyanAccent,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
                     Text(
                         text = if (hasHistoryItems) "Queue Clear" else stringResource(R.string.empty_queue_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    Text(
+                        text = if (hasHistoryItems) {
+                            "$archivedCount archived · $failedCount failed in History"
+                        } else {
+                            "Paste URLs or import a .txt list to start archiving"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = if (hasHistoryItems) {
-                "$archivedCount saved and $failedCount failed in History. Paste links or import a .txt file below."
-            } else {
-                stringResource(R.string.empty_queue_body)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
-        )
-
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Quick-start interactive pills for instant one-tap workflow
+        // Quick-start interactive tiles with 48dp touch height for comfortable 480 DPI thumb reach
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1402,10 +1397,10 @@ private fun HeroQuickPill(
     val ext = WaybackTheme.extendedColors
     Surface(
         onClick = onClick,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.height(48.dp),
         shape = RoundedCornerShape(14.dp),
         color = ext.surfaceObsidian,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.32f))
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -1422,6 +1417,7 @@ private fun HeroQuickPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )

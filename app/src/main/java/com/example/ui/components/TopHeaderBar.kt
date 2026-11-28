@@ -318,29 +318,33 @@ fun LiveStatusStrip(
         uiState.workStatus.isEnqueued || phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ->
             "Offline · auto-resumes on reconnect"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
-            "Rate limited · resuming in ${liveRemainingSeconds}s"
+            "Rate limited (429) · ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
+            "Slots busy · checking in ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_SUBMITTING -> {
             val updating = uiState.workingCount
-            if (updating > 0) "Submitting · $updating updating" else "Submitting to Wayback…"
+            if (updating > 0) "Submitting · $updating updating" else "Submitting…"
         }
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
             val updating = uiState.workStatus.activeJobCount.coerceAtLeast(uiState.workingCount).coerceAtLeast(1)
-            val nextNote = if (liveRemainingSeconds > 0 && uiState.queuedCount > 0) " · next ${liveRemainingSeconds}s" else ""
-            "$updating updating$nextNote"
+            "$updating updating"
         }
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
-            "Next link in ${liveRemainingSeconds}s"
+            "Next in ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
         uiState.settings.isPaused && uiState.hasPendingWork ->
             "Paused · ${uiState.queuedCount} left"
         uiState.totalCount > 0 && !uiState.hasPendingWork ->
             "Done · ${uiState.archivedCount} archived"
-        else ->
-            "${uiState.queuedCount} ready · ${uiState.settings.cooldownSeconds}s pace"
+        else -> {
+            val paceText = if (uiState.settings.cooldownSeconds == 0) "Instant" else "${uiState.settings.cooldownSeconds}s"
+            "${uiState.queuedCount} queued · $paceText"
+        }
     }
 
     val indicatorColor = when {
+        phase == BatchArchiveWorker.PHASE_RATE_LIMITED && uiState.isBatchActive -> ext.amberAccent
         isWarningPhase && uiState.isBatchActive -> ext.amberAccent
         uiState.isBatchActive -> ext.cyanAccent
         uiState.settings.isPaused && uiState.hasPendingWork -> ext.amberAccent
@@ -352,15 +356,23 @@ fun LiveStatusStrip(
         modifier = modifier
             .fillMaxWidth()
             .testTag("live_status_strip"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
-            color = when {
-                isWarningPhase && uiState.isBatchActive -> ext.amberAccent.copy(alpha = 0.45f)
-                uiState.isBatchActive -> ext.cyanAccent.copy(alpha = 0.4f)
-                else -> ext.hairlineBorder
-            }
+            brush = Brush.horizontalGradient(
+                colors = when {
+                    isWarningPhase && uiState.isBatchActive -> listOf(
+                        ext.amberAccent.copy(alpha = 0.55f),
+                        ext.amberAccent.copy(alpha = 0.22f)
+                    )
+                    uiState.isBatchActive -> listOf(
+                        ext.cyanAccent.copy(alpha = 0.5f),
+                        ext.emeraldAccent.copy(alpha = 0.25f)
+                    )
+                    else -> listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
+                }
+            )
         )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -369,7 +381,7 @@ fun LiveStatusStrip(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -393,7 +405,25 @@ fun LiveStatusStrip(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (uiState.workStatus.isRunning && uiState.workStatus.urlsPerMinute > 0.1f) {
+                if (uiState.workStatus.isRunning && uiState.workStatus.availableSlots >= 0) {
+                    val slots = uiState.workStatus.availableSlots
+                    val slotAccent = if (slots > 0) ext.cyanAccent else ext.amberAccent
+                    Surface(
+                        shape = CircleShape,
+                        color = slotAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, slotAccent.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = if (slots > 0) "$slots free" else "0 free",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = slotAccent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                } else if (uiState.workStatus.isRunning && uiState.workStatus.urlsPerMinute > 0.1f) {
                     Text(
                         text = "${String.format(Locale.US, "%.1f", uiState.workStatus.urlsPerMinute)}/m",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
