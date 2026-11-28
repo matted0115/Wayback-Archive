@@ -1,14 +1,23 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,8 +45,16 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -46,17 +63,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.HistoryFilter
 import com.example.ui.MainUiState
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WaybackTheme
+import com.example.worker.BatchArchiveWorker
+import kotlinx.coroutines.delay
 
 @Composable
 fun HistoryView(
     uiState: MainUiState,
     onSelectFilter: (HistoryFilter) -> Unit,
     onSearchChanged: (String) -> Unit,
+    onItemClick: (Long) -> Unit,
     onCopySnapshot: (String) -> Unit,
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
@@ -76,7 +98,12 @@ fun HistoryView(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 4-Tile AMOLED Status Summary Grid (tap any tile to filter immediately)
+        // Live detailed batch status & progress banner (shows exactly what is happening)
+        if (uiState.totalCount > 0) {
+            HistoryLiveOverviewCard(uiState = uiState)
+        }
+
+        // 4-Tile AMOLED Status Summary Grid (tap any tile to filter)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -98,7 +125,7 @@ fun HistoryView(
                     .testTag("history_tile_working")
             )
             HistoryStatTile(
-                label = "Success",
+                label = "Saved",
                 count = uiState.archivedCount,
                 accent = ext.emeraldAccent,
                 selected = uiState.historyFilter == HistoryFilter.SUCCESSFUL,
@@ -189,7 +216,7 @@ fun HistoryView(
                 }
             }
         } else {
-            // Search box
+            // Instant Search bar (URL, #position, job ID, or error)
             OutlinedTextField(
                 value = uiState.historySearchQuery,
                 onValueChange = onSearchChanged,
@@ -234,7 +261,7 @@ fun HistoryView(
                 )
             )
 
-            // Filter Pills row
+            // Filter Pills
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -247,7 +274,7 @@ fun HistoryView(
                             onSelectFilter(filter)
                         },
                         modifier = Modifier
-                            .height(38.dp)
+                            .height(36.dp)
                             .testTag("history_filter_${filter.name.lowercase()}"),
                         shape = CircleShape,
                         color = if (isSelected) ext.cyanContainer else ext.surfaceObsidian,
@@ -270,7 +297,7 @@ fun HistoryView(
                 }
             }
 
-            // History list
+            // Detailed History List (tap any card to inspect full untruncated details)
             if (uiState.historyItems.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -294,7 +321,7 @@ fun HistoryView(
                         .fillMaxWidth()
                         .weight(1f)
                         .testTag("history_list"),
-                    contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(
@@ -303,6 +330,9 @@ fun HistoryView(
                     ) { item ->
                         ArchiveQueueCard(
                             item = item,
+                            position = uiState.itemPositions[item.id] ?: 0,
+                            totalCount = uiState.totalCount,
+                            onCardClick = { onItemClick(item.id) },
                             onCopySnapshot = onCopySnapshot,
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
@@ -319,11 +349,11 @@ fun HistoryView(
                 }
             }
 
-            // Thumb-friendly History action strip
+            // Thumb-friendly History action bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HistoryUtilityChip(
@@ -385,6 +415,155 @@ fun HistoryView(
 }
 
 @Composable
+private fun HistoryLiveOverviewCard(uiState: MainUiState) {
+    val ext = WaybackTheme.extendedColors
+    val animatedProgress by animateFloatAsState(
+        targetValue = uiState.progressFraction,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "history_progress"
+    )
+
+    // Smooth UI-only foreground countdown (zero background battery wakeups!)
+    var liveRemainingSeconds by remember(uiState.workStatus.cooldownUntilMs) {
+        mutableIntStateOf(
+            ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis()) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+        )
+    }
+    LaunchedEffect(uiState.workStatus.cooldownUntilMs, uiState.isBatchActive) {
+        while (uiState.isBatchActive && uiState.workStatus.cooldownUntilMs > 0L) {
+            val left = ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis() + 500L) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+            liveRemainingSeconds = left
+            if (left <= 0) break
+            delay(1_000L)
+        }
+    }
+
+    val pulse = rememberInfiniteTransition(label = "hist_pulse")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hist_pulse_alpha"
+    )
+
+    val isRateLimited = uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED
+    val isCooldown = uiState.workStatus.phase == BatchArchiveWorker.PHASE_COOLDOWN
+
+    val headlineStatus = when {
+        uiState.workStatus.isRunning && isRateLimited && liveRemainingSeconds > 0 ->
+            "Rate limit backoff · ${liveRemainingSeconds}s remaining"
+        uiState.workStatus.isRunning && isCooldown && liveRemainingSeconds > 0 ->
+            "Cooldown · ${liveRemainingSeconds}s until #${uiState.workStatus.currentIndex} of ${uiState.totalCount}"
+        uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
+            uiState.workStatus.statusDetail
+        uiState.workStatus.isEnqueued -> "Waiting for network connection…"
+        uiState.settings.isPaused && uiState.hasPendingWork ->
+            "Paused · ${uiState.queuedCount} remaining of ${uiState.totalCount}"
+        !uiState.hasPendingWork ->
+            "Complete · ${uiState.archivedCount} saved, ${uiState.failedCount} failed"
+        else -> "Ready · ${uiState.queuedCount} queued of ${uiState.totalCount}"
+    }
+
+    val indicatorColor = when {
+        isRateLimited -> ext.amberAccent
+        uiState.isBatchActive -> ext.cyanAccent
+        uiState.settings.isPaused && uiState.hasPendingWork -> ext.amberAccent
+        !uiState.hasPendingWork -> ext.emeraldAccent
+        else -> ext.queuedSlate
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_live_overview"),
+        shape = RoundedCornerShape(18.dp),
+        color = ext.surfaceObsidian,
+        border = BorderStroke(1.dp, ext.hairlineBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .alpha(if (uiState.isBatchActive) pulseAlpha else 1f)
+                            .clip(CircleShape)
+                            .background(indicatorColor)
+                    )
+                    Text(
+                        text = headlineStatus,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isRateLimited) ext.amberAccent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = "${uiState.resolvedCount}/${uiState.totalCount} (${uiState.progressPercent}%)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ext.cyanAccent
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(ext.surfaceElevated)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedProgress)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(ext.cyanAccent, ext.emeraldAccent)
+                            )
+                        )
+                )
+            }
+
+            if (uiState.workStatus.isRunning && uiState.workStatus.currentUrl.isNotBlank()) {
+                Text(
+                    text = "Active: ${uiState.workStatus.currentUrl}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun HistoryStatTile(
     label: String,
     count: Int,
@@ -396,7 +575,7 @@ private fun HistoryStatTile(
     val ext = WaybackTheme.extendedColors
     Surface(
         onClick = onClick,
-        modifier = modifier.height(66.dp),
+        modifier = modifier.height(62.dp),
         shape = RoundedCornerShape(16.dp),
         color = if (selected) accent.copy(alpha = 0.14f) else ext.surfaceObsidian,
         border = BorderStroke(
@@ -407,7 +586,7 @@ private fun HistoryStatTile(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {

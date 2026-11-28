@@ -42,7 +42,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +66,7 @@ import com.example.ui.HistoryFilter
 import com.example.ui.MainUiState
 import com.example.ui.theme.WaybackTheme
 import com.example.worker.BatchArchiveWorker
+import kotlinx.coroutines.delay
 
 @Composable
 fun TopHeaderBar(
@@ -80,9 +85,8 @@ fun TopHeaderBar(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(top = 16.dp, bottom = 8.dp)
+            .padding(top = 14.dp, bottom = 8.dp)
     ) {
-        // Expressive One UI 7 minimal top bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -91,7 +95,7 @@ fun TopHeaderBar(
             Column(modifier = Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = uiState.activeTab,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
                     label = "header_title"
                 ) { tab ->
                     Text(
@@ -111,7 +115,7 @@ fun TopHeaderBar(
                     text = if (uiState.activeTab == AppTab.ARCHIVE) {
                         stringResource(R.string.header_subtitle)
                     } else {
-                        "${uiState.totalCount} total · ${uiState.archivedCount} saved · ${uiState.failedCount} failed"
+                        "${uiState.totalCount} total · Tap any item for full details"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -173,6 +177,7 @@ fun TopHeaderBar(
                     }
                 }
 
+                val hasActiveOptions = uiState.settings.stripTrackingParams || uiState.settings.captureOutlinks
                 Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -185,18 +190,14 @@ fun TopHeaderBar(
                     color = ext.surfaceObsidian,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (uiState.settings.stripTrackingParams) {
-                            ext.cyanAccent.copy(alpha = 0.45f)
-                        } else {
-                            ext.hairlineBorder
-                        }
+                        color = if (hasActiveOptions) ext.cyanAccent.copy(alpha = 0.45f) else ext.hairlineBorder
                     )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = stringResource(R.string.settings_button_desc),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = if (hasActiveOptions) ext.cyanAccent else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -204,7 +205,6 @@ fun TopHeaderBar(
             }
         }
 
-        // Missing credentials strip
         AnimatedVisibility(
             visible = !uiState.credentials.isConfigured,
             enter = fadeIn() + expandVertically(
@@ -250,7 +250,6 @@ fun TopHeaderBar(
             }
         }
 
-        // Compact live telemetry strip on Archive tab whenever queue/history has items
         AnimatedVisibility(
             visible = uiState.activeTab == AppTab.ARCHIVE && uiState.totalCount > 0,
             enter = fadeIn() + expandVertically(
@@ -287,6 +286,25 @@ private fun BatchProgressSummaryCard(
         label = "batch_progress"
     )
 
+    // Smooth UI-only countdown when visible in foreground (zero background wakeups)
+    var liveRemainingSeconds by remember(uiState.workStatus.cooldownUntilMs) {
+        mutableIntStateOf(
+            ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis()) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+        )
+    }
+    LaunchedEffect(uiState.workStatus.cooldownUntilMs, uiState.isBatchActive) {
+        while (uiState.isBatchActive && uiState.workStatus.cooldownUntilMs > 0L) {
+            val left = ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis() + 500L) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+            liveRemainingSeconds = left
+            if (left <= 0) break
+            delay(1_000L)
+        }
+    }
+
     val pulseTransition = rememberInfiniteTransition(label = "live_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
         initialValue = 0.35f,
@@ -298,6 +316,22 @@ private fun BatchProgressSummaryCard(
         label = "pulse_alpha"
     )
 
+    val isRateLimited = uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED
+    val isCooldown = uiState.workStatus.phase == BatchArchiveWorker.PHASE_COOLDOWN
+
+    val statusText = when {
+        uiState.workStatus.isRunning && isRateLimited && liveRemainingSeconds > 0 ->
+            "429 Backoff · ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && isCooldown && liveRemainingSeconds > 0 ->
+            "Cooldown ${liveRemainingSeconds}s · Next #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
+        uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
+            uiState.workStatus.statusDetail
+        uiState.workStatus.isEnqueued -> "Waiting for network…"
+        uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · ${uiState.queuedCount} queued"
+        uiState.totalCount > 0 && !uiState.hasPendingWork -> "All ${uiState.totalCount} processed"
+        else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s delay"
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -306,7 +340,7 @@ private fun BatchProgressSummaryCard(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -318,7 +352,6 @@ private fun BatchProgressSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val isRateLimited = uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED
                     val indicatorColor = when {
                         isRateLimited -> ext.amberAccent
                         uiState.isBatchActive -> ext.cyanAccent
@@ -334,15 +367,6 @@ private fun BatchProgressSummaryCard(
                             .clip(CircleShape)
                             .background(indicatorColor)
                     )
-
-                    val statusText = when {
-                        uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
-                            uiState.workStatus.statusDetail
-                        uiState.workStatus.isEnqueued -> "Waiting for network…"
-                        uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · Ready to resume"
-                        uiState.totalCount > 0 && !uiState.hasPendingWork -> "All items completed"
-                        else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s delay"
-                    }
 
                     Text(
                         text = statusText,
@@ -383,7 +407,6 @@ private fun BatchProgressSummaryCard(
                 )
             }
 
-            // Tappable quick-jump status pills straight into History filters
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween

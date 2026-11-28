@@ -13,20 +13,69 @@ import org.junit.Test
 class UrlParserAndExportTest {
 
     @Test
-    fun extractUrls_preservesExactTrackingParamsByDefault() {
-        val raw = "https://Example.COM/article?id=42&utm_source=twitter&fbclid=abc123"
+    fun extractUrls_handlesLineByLineAndCommaSeparatedFormats() {
+        val raw = "\uFEFF" + """
+            https://example.com/one
+            https://example.com/two, https://example.com/three
+            https://example.com/four,https://example.com/five
+            "https://example.com/six", "https://example.com/seven"
+            https://example.com/eight;https://example.com/nine
+        """.trimIndent()
+
         val extracted = UrlParser.extractUrls(raw, stripTrackingParams = false)
         assertEquals(
-            listOf("https://example.com/article?id=42&utm_source=twitter&fbclid=abc123"),
+            listOf(
+                "https://example.com/one",
+                "https://example.com/two",
+                "https://example.com/three",
+                "https://example.com/four",
+                "https://example.com/five",
+                "https://example.com/six",
+                "https://example.com/seven",
+                "https://example.com/eight",
+                "https://example.com/nine"
+            ),
             extracted
         )
     }
 
     @Test
-    fun extractUrls_stripsTrackingParamsWhenOptionalToggleEnabled() {
+    fun extractUrls_preservesBengaliUnicodeAndPercentEncodedLongNumericUrlsIntact() {
+        val bengaliPercentEncoded =
+            "https://www.prothomalo.com/bangladesh/%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE%E0%A6%A6%E0%A7%87%E0%A6%B6-20261127-9847123?p=12345&cat=99&s=%E0%A6%96%E0%A6%AC%E0%A6%B0"
+        val bengaliUnicodeWithTracking =
+            "https://bn.wikipedia.org/wiki/বাংলাদেশ_১৯৭১?oldid=987654321&fbclid=IwAR0FakeToken123&utm_source=fb#ইতিহাস"
+        val githubRefUrl =
+            "https://github.com/internetarchive/wayback?ref=main&tab=readme-ov-file"
+
+        // With tracking cleaner OFF: every character preserved untouched
+        val rawText = "$bengaliPercentEncoded, $bengaliUnicodeWithTracking\n$githubRefUrl"
+        val exact = UrlParser.extractUrls(rawText, stripTrackingParams = false)
+        assertEquals(
+            listOf(bengaliPercentEncoded, bengaliUnicodeWithTracking, githubRefUrl),
+            exact
+        )
+
+        // With tracking cleaner ON: ONLY fbclid & utm_source removed; Bengali paths,
+        // percent-encoded bytes, numeric IDs (p, cat, oldid), and GitHub ref=main remain 100% intact!
+        val cleaned = UrlParser.extractUrlsDetailed(rawText, stripTrackingParams = true)
+        assertEquals(1, cleaned.cleanedTrackingCount)
+        assertEquals(
+            listOf(
+                bengaliPercentEncoded,
+                "https://bn.wikipedia.org/wiki/বাংলাদেশ_১৯৭১?oldid=987654321#ইতিহাস",
+                githubRefUrl
+            ),
+            cleaned.urls
+        )
+    }
+
+    @Test
+    fun extractUrls_stripsOnlyUnambiguousTrackingParams() {
         val raw = """
             https://example.com/article?id=42&utm_source=twitter&utm_medium=social&fbclid=xyz#section2
             https://youtu.be/dQw4w9WgXcQ?si=sharetoken123&t=45
+            https://example.org/search?si=custom_site_param&q=12345
             https://example.com/clean?gclid=999
         """.trimIndent()
 
@@ -36,6 +85,7 @@ class UrlParserAndExportTest {
             listOf(
                 "https://example.com/article?id=42#section2",
                 "https://youtu.be/dQw4w9WgXcQ?t=45",
+                "https://example.org/search?si=custom_site_param&q=12345",
                 "https://example.com/clean"
             ),
             result.urls

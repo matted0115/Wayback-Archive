@@ -17,21 +17,34 @@ class ArchiveRepository(
 
     suspend fun getAllSnapshot(): List<ArchiveItemEntity> = dao.getAllSnapshot()
 
+    /**
+     * Hard-saves every unique URL into Room SQLite in safe chunks so large .txt
+     * imports (hundreds or thousands of URLs) persist atomically without hitting
+     * SQLite bind-parameter limits.
+     */
     suspend fun enqueueUrls(urls: List<String>): EnqueueResult {
         if (urls.isEmpty()) return EnqueueResult(0, 0)
-        val now = System.currentTimeMillis()
-        val entities = urls.mapIndexed { index, url ->
-            ArchiveItemEntity(
-                originalUrl = url,
-                status = ArchiveStatus.QUEUED,
-                createdAt = now + index,
-                updatedAt = now + index
-            )
+        val baseTime = System.currentTimeMillis()
+        var addedTotal = 0
+        var offset = 0
+
+        urls.chunked(SQLITE_INSERT_CHUNK_SIZE).forEach { batch ->
+            val entities = batch.mapIndexed { index, url ->
+                val ts = baseTime + offset + index
+                ArchiveItemEntity(
+                    originalUrl = url,
+                    status = ArchiveStatus.QUEUED,
+                    createdAt = ts,
+                    updatedAt = ts
+                )
+            }
+            val rowIds = dao.insertAll(entities)
+            addedTotal += rowIds.count { it != -1L }
+            offset += batch.size
         }
-        val rowIds = dao.insertAll(entities)
-        val added = rowIds.count { it != -1L }
-        val duplicates = entities.size - added
-        return EnqueueResult(addedCount = added, duplicateCount = duplicates)
+
+        val duplicates = (urls.size - addedTotal).coerceAtLeast(0)
+        return EnqueueResult(addedCount = addedTotal, duplicateCount = duplicates)
     }
 
     suspend fun getNextQueued(): ArchiveItemEntity? = dao.getNextByStatus(ArchiveStatus.QUEUED)
@@ -91,4 +104,8 @@ class ArchiveRepository(
     suspend fun deleteCompleted(): Int = dao.deleteCompleted()
 
     suspend fun clearAll() = dao.clearAll()
+
+    companion object {
+        private const val SQLITE_INSERT_CHUNK_SIZE = 400
+    }
 }

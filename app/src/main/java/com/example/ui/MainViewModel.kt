@@ -36,7 +36,7 @@ enum class AppTab {
 enum class HistoryFilter(val label: String) {
     ALL("All"),
     WORKING("Working"),
-    SUCCESSFUL("Successful"),
+    SUCCESSFUL("Saved"),
     FAILED("Failed"),
     QUEUED("Queued")
 }
@@ -56,8 +56,10 @@ sealed interface UiEvent {
 data class MainUiState(
     val activeTab: AppTab = AppTab.ARCHIVE,
     val allItems: List<ArchiveItemEntity> = emptyList(),
+    val itemPositions: Map<Long, Int> = emptyMap(),
     val activeQueueItems: List<ArchiveItemEntity> = emptyList(),
     val historyItems: List<ArchiveItemEntity> = emptyList(),
+    val selectedDetailItem: ArchiveItemEntity? = null,
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
     val inputText: String = "",
@@ -84,6 +86,8 @@ data class MainUiState(
     val isBatchActive: Boolean get() = workStatus.isRunning || workStatus.isEnqueued
     val progressFraction: Float
         get() = if (totalCount == 0) 0f else (resolvedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+    val progressPercent: Int
+        get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
 }
 
 private data class LocalEditorState(
@@ -91,6 +95,7 @@ private data class LocalEditorState(
     val inputText: String = "",
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
+    val selectedDetailItemId: Long? = null,
     val showCredentialsSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showExportSheet: Boolean = false,
@@ -126,7 +131,14 @@ class MainViewModel(
         workCoordinator.workStatus,
         localState
     ) { items, credentials, settings, workStatus, editor ->
-        val activeQueue = items
+        // Compute stable 1-based queue position from chronological insertion order
+        val chronological = items.sortedWith(compareBy<ArchiveItemEntity> { it.createdAt }.thenBy { it.id })
+        val positionMap = HashMap<Long, Int>(chronological.size)
+        chronological.forEachIndexed { idx, entity ->
+            positionMap[entity.id] = idx + 1
+        }
+
+        val activeQueue = chronological
             .filter {
                 it.status == ArchiveStatus.SUBMITTING ||
                     it.status == ArchiveStatus.PROCESSING ||
@@ -140,7 +152,7 @@ class MainViewModel(
                         ArchiveStatus.QUEUED -> 2
                         else -> 3
                     }
-                }.thenBy { it.createdAt }
+                }.thenBy { positionMap[it.id] ?: Int.MAX_VALUE }
             )
 
         val query = editor.historySearchQuery.trim()
@@ -160,13 +172,23 @@ class MainViewModel(
                 if (query.isEmpty()) {
                     true
                 } else {
+                    val posLabel = "#${positionMap[item.id] ?: 0}"
                     item.originalUrl.contains(query, ignoreCase = true) ||
                         item.snapshotUrl.orEmpty().contains(query, ignoreCase = true) ||
                         item.errorMessage.orEmpty().contains(query, ignoreCase = true) ||
-                        item.jobId.orEmpty().contains(query, ignoreCase = true)
+                        item.jobId.orEmpty().contains(query, ignoreCase = true) ||
+                        posLabel.contains(query, ignoreCase = true)
                 }
             }
-            .sortedByDescending { it.updatedAt }
+            .sortedWith(
+                compareBy<ArchiveItemEntity> { item ->
+                    when (item.status) {
+                        ArchiveStatus.PROCESSING -> 0
+                        ArchiveStatus.SUBMITTING -> 1
+                        else -> 2
+                    }
+                }.thenByDescending { it.updatedAt }
+            )
             .toList()
 
         val parsedInput = UrlParser.extractUrlsDetailed(
@@ -174,11 +196,17 @@ class MainViewModel(
             stripTrackingParams = settings.stripTrackingParams
         )
 
+        val selectedItem = editor.selectedDetailItemId?.let { targetId ->
+            items.firstOrNull { it.id == targetId }
+        }
+
         MainUiState(
             activeTab = editor.activeTab,
             allItems = items,
+            itemPositions = positionMap,
             activeQueueItems = activeQueue,
             historyItems = historyFiltered,
+            selectedDetailItem = selectedItem,
             historyFilter = editor.historyFilter,
             historySearchQuery = editor.historySearchQuery,
             inputText = editor.inputText,
@@ -222,7 +250,7 @@ class MainViewModel(
                             _events.emit(UiEvent.BatchCompletedHaptic)
                             _events.emit(
                                 UiEvent.Snackbar(
-                                    message = "Batch complete · $archived archived",
+                                    message = "Batch complete · $archived saved",
                                     isSuccess = true
                                 )
                             )
@@ -255,6 +283,14 @@ class MainViewModel(
         localState.update { it.copy(historySearchQuery = query) }
     }
 
+    fun openItemDetail(itemId: Long) {
+        localState.update { it.copy(selectedDetailItemId = itemId) }
+    }
+
+    fun dismissItemDetail() {
+        localState.update { it.copy(selectedDetailItemId = null) }
+    }
+
     fun onInputTextChanged(text: String) {
         localState.update { it.copy(inputText = text) }
     }
@@ -271,17 +307,17 @@ class MainViewModel(
             val result = repository.enqueueUrls(parsed.urls)
             localState.update { it.copy(inputText = "") }
             val trackingNote = if (stripTracking && parsed.cleanedTrackingCount > 0) {
-                " · tracking params cleaned"
+                " · ${parsed.cleanedTrackingCount} cleaned"
             } else {
                 ""
             }
             val message = when {
                 result.addedCount > 0 && result.duplicateCount > 0 ->
-                    "Queued ${result.addedCount} URLs (${result.duplicateCount} duplicates skipped)$trackingNote"
+                    "Saved ${result.addedCount} URLs (${result.duplicateCount} duplicates skipped)$trackingNote"
                 result.addedCount > 0 ->
-                    "Queued ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"}$trackingNote"
+                    "Saved ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"} to queue$trackingNote"
                 else ->
-                    "All ${result.duplicateCount} URLs are already in your queue"
+                    "All ${result.duplicateCount} URLs are already saved"
             }
             _events.emit(UiEvent.Snackbar(message, isSuccess = result.addedCount > 0))
         }
@@ -298,9 +334,9 @@ class MainViewModel(
             val result = repository.enqueueUrls(extracted)
             localState.update { it.copy(activeTab = AppTab.ARCHIVE) }
             val msg = if (result.addedCount > 0) {
-                "Added ${result.addedCount} shared URL${if (result.addedCount == 1) "" else "s"} to queue"
+                "Saved ${result.addedCount} shared URL${if (result.addedCount == 1) "" else "s"} to queue"
             } else {
-                "Shared URL already exists in history"
+                "Shared URL already saved"
             }
             _events.emit(UiEvent.Snackbar(msg, isSuccess = result.addedCount > 0))
         }
@@ -309,19 +345,24 @@ class MainViewModel(
     fun importUrlsFromFileText(content: String) {
         viewModelScope.launch {
             val stripTracking = settingsStore.current().stripTrackingParams
-            val extracted = UrlParser.extractUrls(content, stripTracking)
-            if (extracted.isEmpty()) {
-                _events.emit(UiEvent.Snackbar("No valid URLs found in the selected file."))
+            val parsed = UrlParser.extractUrlsDetailed(content, stripTracking)
+            if (parsed.urls.isEmpty()) {
+                _events.emit(UiEvent.Snackbar("No valid http:// or https:// URLs found in file."))
                 return@launch
             }
-            val result = repository.enqueueUrls(extracted)
+            val result = repository.enqueueUrls(parsed.urls)
+            val trackingNote = if (stripTracking && parsed.cleanedTrackingCount > 0) {
+                " · ${parsed.cleanedTrackingCount} cleaned"
+            } else {
+                ""
+            }
             val msg = when {
                 result.addedCount > 0 && result.duplicateCount > 0 ->
-                    "Imported ${result.addedCount} URLs (${result.duplicateCount} duplicates skipped)"
+                    "Imported & saved ${result.addedCount} URLs (${result.duplicateCount} duplicates skipped)$trackingNote"
                 result.addedCount > 0 ->
-                    "Imported ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"}"
+                    "Imported & saved ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"}$trackingNote"
                 else ->
-                    "All imported URLs were already saved"
+                    "All ${parsed.urls.size} URLs from file were already saved"
             }
             _events.emit(UiEvent.Snackbar(msg, isSuccess = result.addedCount > 0))
         }
@@ -362,7 +403,7 @@ class MainViewModel(
             settingsStore.setPaused(false)
             workCoordinator.cancel()
             repository.resetInFlightToQueued()
-            _events.emit(UiEvent.Snackbar("Batch cancelled. Queued URLs preserved."))
+            _events.emit(UiEvent.Snackbar("Batch stopped. Saved queue preserved."))
         }
     }
 
@@ -391,6 +432,9 @@ class MainViewModel(
 
     fun removeItem(id: Long) {
         viewModelScope.launch {
+            if (localState.value.selectedDetailItemId == id) {
+                localState.update { it.copy(selectedDetailItemId = null) }
+            }
             repository.deleteById(id)
         }
     }
@@ -399,7 +443,7 @@ class MainViewModel(
         viewModelScope.launch {
             val removed = repository.deleteCompleted()
             if (removed > 0) {
-                _events.emit(UiEvent.Snackbar("Cleared $removed archived record${if (removed == 1) "" else "s"}"))
+                _events.emit(UiEvent.Snackbar("Cleared $removed saved record${if (removed == 1) "" else "s"}"))
             }
         }
     }
@@ -418,7 +462,12 @@ class MainViewModel(
             workCoordinator.cancel()
             settingsStore.setPaused(false)
             repository.clearAll()
-            localState.update { it.copy(showClearHistoryDialog = false) }
+            localState.update {
+                it.copy(
+                    showClearHistoryDialog = false,
+                    selectedDetailItemId = null
+                )
+            }
             _events.emit(UiEvent.Snackbar("History cleared"))
         }
     }
@@ -480,7 +529,7 @@ class MainViewModel(
             )
         }
         viewModelScope.launch {
-            _events.emit(UiEvent.Snackbar("S3 keys encrypted & saved on-device", isSuccess = true))
+            _events.emit(UiEvent.Snackbar("S3 keys encrypted & saved", isSuccess = true))
         }
     }
 

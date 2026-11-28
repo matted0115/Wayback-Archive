@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -65,6 +67,9 @@ import java.util.Locale
 @Composable
 fun ArchiveQueueCard(
     item: ArchiveItemEntity,
+    position: Int,
+    totalCount: Int,
+    onCardClick: () -> Unit,
     onCopySnapshot: (String) -> Unit,
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
@@ -89,16 +94,21 @@ fun ArchiveQueueCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCardClick()
+            }
             .testTag("queue_card_${item.id}"),
         shape = RoundedCornerShape(18.dp),
         color = ext.surfaceObsidian,
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top row: status pill + timestamp + clean action buttons
+            // Top row: #position badge + status pill + optional timestamp + compact actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -106,14 +116,33 @@ fun ArchiveQueueCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
+                    if (position > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ext.surfaceElevated,
+                            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                        ) {
+                            Text(
+                                text = "#$position/$totalCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
                     StatusPill(status = item.status)
+
                     if (showTimestamp) {
                         Text(
                             text = formattedTime,
                             style = MaterialTheme.typography.labelSmall,
-                            color = ext.textMuted
+                            color = ext.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -209,7 +238,7 @@ fun ArchiveQueueCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Snapshot link preview when successful
+            // Snapshot link preview when archived
             AnimatedVisibility(visible = item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -229,12 +258,18 @@ fun ArchiveQueueCard(
                 }
             }
 
-            // Active SPN2 Job ID indicator
-            AnimatedVisibility(visible = item.status == ArchiveStatus.PROCESSING && !item.jobId.isNullOrBlank()) {
+            // Live SPN2 working detail
+            AnimatedVisibility(
+                visible = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
+            ) {
                 Text(
-                    text = "SPN2 Job · ${item.jobId.orEmpty()}",
+                    text = if (item.status == ArchiveStatus.PROCESSING && !item.jobId.isNullOrBlank()) {
+                        "Polling Wayback snapshot · ${item.jobId}"
+                    } else {
+                        "Submitting capture request to SPN2…"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = ext.cyanAccent.copy(alpha = 0.85f),
+                    color = ext.cyanAccent.copy(alpha = 0.9f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -251,7 +286,7 @@ fun ArchiveQueueCard(
                         text = item.errorMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.coralError,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -311,7 +346,7 @@ private fun StatusPill(status: ArchiveStatus) {
                 isAnimated = true
             )
             ArchiveStatus.ARCHIVED -> PillVisuals(
-                label = "Successful",
+                label = "Saved",
                 accent = ext.emeraldAccent,
                 container = ext.emeraldContainer,
                 icon = Icons.Rounded.CheckCircle,
@@ -344,7 +379,7 @@ private fun StatusPill(status: ArchiveStatus) {
         ) {
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
                     .alpha(if (visuals.isAnimated) alpha else 1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)

@@ -103,14 +103,40 @@ fun SettingsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Rate-limit delay, URL cleaning & SPN2 flags",
+                        text = "Linked pages, safe URL cleaning & cooldown",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // Cooldown Slider Card (10s - 60s)
+            // 1. Archive Linked Pages / Websites Inside URL (capture_outlinks)
+            OptionToggleCard(
+                title = "Archive Linked Pages & Websites",
+                subtitle = "Also archive outgoing links and websites contained inside each submitted webpage (capture_outlinks=1).",
+                paramTag = if (settings.captureOutlinks) "Enabled · Archiving page + outlinks" else "Off · Only submitted URLs archived",
+                checked = settings.captureOutlinks,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCaptureOutlinksChanged(it)
+                },
+                testTag = "toggle_capture_outlinks"
+            )
+
+            // 2. Safe Optional Tracking Parameter Cleaner (Bengali / Unicode / Numeric-ID safe!)
+            OptionToggleCard(
+                title = "Remove Tracking Parameters",
+                subtitle = "Optional (off by default). Safely strips known ad/analytics query keys (utm_*, fbclid, gclid, etc.) without touching Bengali/Unicode paths, percent-encoding, or numeric IDs.",
+                paramTag = if (settings.stripTrackingParams) "Active · Safe query-only cleaning" else "Off · Exact user URLs archived untouched",
+                checked = settings.stripTrackingParams,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onStripTrackingParamsChanged(it)
+                },
+                testTag = "toggle_strip_tracking"
+            )
+
+            // 3. Cooldown Slider Card (10s - 60s)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ext.surfaceElevated,
@@ -148,7 +174,7 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Delay between URL submissions to prevent HTTP 429 rate limits. Auto backoff still protects you if 429 occurs.",
+                        text = "Wait between submissions to avoid HTTP 429 rate limits. Runs in low-power background suspension with automatic backoff.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -202,32 +228,7 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // Optional Tracking Parameter Cleaner (Default OFF — archives exact URL by default)
-            OptionToggleCard(
-                title = stringResource(R.string.strip_tracking_label),
-                subtitle = stringResource(R.string.strip_tracking_desc),
-                paramTag = if (settings.stripTrackingParams) "Optional · Active" else "Optional · Off (exact URLs archived)",
-                checked = settings.stripTrackingParams,
-                onCheckedChange = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onStripTrackingParamsChanged(it)
-                },
-                testTag = "toggle_strip_tracking"
-            )
-
-            // SPN2 Parameter Toggles
-            OptionToggleCard(
-                title = stringResource(R.string.capture_outlinks_label),
-                subtitle = stringResource(R.string.capture_outlinks_desc),
-                paramTag = "capture_outlinks=1",
-                checked = settings.captureOutlinks,
-                onCheckedChange = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCaptureOutlinksChanged(it)
-                },
-                testTag = "toggle_capture_outlinks"
-            )
-
+            // 4. Skip First Archive Check
             OptionToggleCard(
                 title = stringResource(R.string.skip_first_archive_label),
                 subtitle = stringResource(R.string.skip_first_archive_desc),

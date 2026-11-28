@@ -1,10 +1,14 @@
 package com.example.worker
 
+import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ForegroundInfo
@@ -16,7 +20,8 @@ import com.example.data.model.ArchiveStatus
 import com.example.data.network.Spn2PollResult
 import com.example.data.network.Spn2SubmitResult
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -30,7 +35,7 @@ class BatchArchiveWorker(
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         return createForegroundInfo(
-            title = "Wayback Batch Archiver",
+            title = "Wayback Batch",
             subtitle = "Preparing SPN2 archive queue…",
             completed = 0,
             total = 0,
@@ -53,7 +58,7 @@ class BatchArchiveWorker(
             )
         }
 
-        // Recover any previously interrupted in-flight items cleanly back to QUEUED
+        // Recover any interrupted in-flight items cleanly back to QUEUED
         repository.resetInFlightToQueued()
 
         var processedInSession = 0
@@ -67,7 +72,7 @@ class BatchArchiveWorker(
             setForeground(
                 createForegroundInfo(
                     title = "Archiving ${min(initialDone + 1, initialTotal.coerceAtLeast(1))} of $initialTotal…",
-                    subtitle = "Connecting to Internet Archive SPN2",
+                    subtitle = "Running in background · SPN2",
                     completed = initialDone,
                     total = initialTotal,
                     indeterminate = initialTotal == 0
@@ -80,10 +85,11 @@ class BatchArchiveWorker(
                     emitProgress(
                         phase = PHASE_PAUSED,
                         currentUrl = "",
+                        currentIndex = 0,
                         completed = repository.countByStatus(ArchiveStatus.ARCHIVED) +
                             repository.countByStatus(ArchiveStatus.FAILED),
                         total = repository.countAll(),
-                        cooldownSeconds = 0,
+                        cooldownUntilMs = 0L,
                         statusDetail = "Batch paused"
                     )
                     return Result.success()
@@ -91,19 +97,22 @@ class BatchArchiveWorker(
 
                 val nextItem = repository.getNextQueued() ?: break
 
-                // Enforce configurable submission cooldown between consecutive URL submissions
+                // Zero-drain cooldown wait: suspends cleanly with zero per-second wakeups
                 if (processedInSession > 0) {
                     val cooldownTotal = currentSettings.cooldownSeconds
                     val completedNow = repository.countByStatus(ArchiveStatus.ARCHIVED) +
                         repository.countByStatus(ArchiveStatus.FAILED)
                     val totalNow = repository.countAll()
-                    val finishedCooldown = waitWithCountdown(
+                    val nextIndex = (completedNow + 1).coerceAtMost(totalNow.coerceAtLeast(1))
+
+                    val finishedCooldown = suspendEfficiently(
                         seconds = cooldownTotal,
                         phase = PHASE_COOLDOWN,
                         nextUrl = nextItem.originalUrl,
+                        currentIndex = nextIndex,
                         completed = completedNow,
                         total = totalNow,
-                        labelPrefix = "Cooldown"
+                        labelPrefix = "Cooldown (${cooldownTotal}s)"
                     )
                     if (!finishedCooldown) {
                         return Result.success()
@@ -126,10 +135,11 @@ class BatchArchiveWorker(
                     subtitle = "Submitting ${shortHostPath(nextItem.originalUrl)}",
                     phase = PHASE_SUBMITTING,
                     currentUrl = nextItem.originalUrl,
+                    currentIndex = currentIndex,
                     completed = completedCount,
                     total = totalCount,
-                    cooldownSeconds = 0,
-                    statusDetail = "Submitting to SPN2…"
+                    cooldownUntilMs = 0L,
+                    statusDetail = "Submitting #$currentIndex of $totalCount"
                 )
 
                 val submitResult = apiClient.submitUrl(
@@ -169,13 +179,14 @@ class BatchArchiveWorker(
                             (baseDelay * 2.0.pow((consecutiveRateLimits - 1).coerceAtMost(4))).toInt(),
                             MAX_BACKOFF_SECONDS
                         )
-                        val finishedBackoff = waitWithCountdown(
+                        val finishedBackoff = suspendEfficiently(
                             seconds = backoffSeconds,
                             phase = PHASE_RATE_LIMITED,
                             nextUrl = nextItem.originalUrl,
+                            currentIndex = currentIndex,
                             completed = completedCount,
                             total = totalCount,
-                            labelPrefix = "429 Rate limit · Backoff"
+                            labelPrefix = "429 Backoff (${backoffSeconds}s)"
                         )
                         if (!finishedBackoff) {
                             return Result.success()
@@ -206,10 +217,17 @@ class BatchArchiveWorker(
             emitProgress(
                 phase = PHASE_COMPLETED,
                 currentUrl = "",
+                currentIndex = finalTotal,
                 completed = finalArchived + finalFailed,
                 total = finalTotal,
-                cooldownSeconds = 0,
-                statusDetail = "Archived $finalArchived of $finalTotal"
+                cooldownUntilMs = 0L,
+                statusDetail = "Done · $finalArchived saved, $finalFailed failed"
+            )
+
+            postCompletionSummaryNotification(
+                archived = finalArchived,
+                failed = finalFailed,
+                total = finalTotal
             )
 
             return Result.success(
@@ -247,27 +265,34 @@ class BatchArchiveWorker(
         var pollAttempt = 0
         var pollRateLimits = 0
 
+        // Update notification once when entering processing phase (no redundant redraw spam!)
+        updateNotificationAndProgress(
+            title = "Archiving $currentIndex of $totalCount…",
+            subtitle = "Processing ${shortHostPath(originalUrl)}",
+            phase = PHASE_PROCESSING,
+            currentUrl = originalUrl,
+            currentIndex = currentIndex,
+            completed = completedCount,
+            total = totalCount,
+            cooldownUntilMs = 0L,
+            statusDetail = "Processing #$currentIndex of $totalCount"
+        )
+
         while (pollAttempt < MAX_POLL_ATTEMPTS) {
             if (isStopped || settingsStore.current().isPaused) {
                 repository.resetItemToQueued(itemId)
                 return false
             }
 
-            updateNotificationAndProgress(
-                title = "Archiving $currentIndex of $totalCount…",
-                subtitle = "Processing ${shortHostPath(originalUrl)}",
-                phase = PHASE_PROCESSING,
-                currentUrl = originalUrl,
-                completed = completedCount,
-                total = totalCount,
-                cooldownSeconds = 0,
-                statusDetail = "Polling job $jobId"
-            )
+            // Battery-friendly interruptible 3s poll wait: wakes instantly if paused
+            val pausedDuringWait = withTimeoutOrNull(POLL_INTERVAL_MS) {
+                settingsStore.settings.first { it.isPaused }
+                true
+            } ?: false
 
-            delay(POLL_INTERVAL_MS)
             pollAttempt++
 
-            if (isStopped || settingsStore.current().isPaused) {
+            if (pausedDuringWait || isStopped || settingsStore.current().isPaused) {
                 repository.resetItemToQueued(itemId)
                 return false
             }
@@ -290,13 +315,14 @@ class BatchArchiveWorker(
                         (status.retryAfterSeconds ?: 10) * 2.0.pow((pollRateLimits - 1).coerceAtMost(3)).toInt(),
                         90
                     )
-                    val ok = waitWithCountdown(
+                    val ok = suspendEfficiently(
                         seconds = backoff,
                         phase = PHASE_RATE_LIMITED,
                         nextUrl = originalUrl,
+                        currentIndex = currentIndex,
                         completed = completedCount,
                         total = totalCount,
-                        labelPrefix = "429 Poll Backoff"
+                        labelPrefix = "429 Poll Backoff (${backoff}s)"
                     )
                     if (!ok) {
                         repository.resetItemToQueued(itemId)
@@ -314,38 +340,45 @@ class BatchArchiveWorker(
         return true
     }
 
-    private suspend fun waitWithCountdown(
+    /**
+     * Battery-friendly suspension: updates the Foreground Service notification ONCE with
+     * the target end timestamp and sleeps in a single interruptible coroutine suspension
+     * (zero per-second CPU wakeups or NotificationManager binder spam), while still waking
+     * up instantaneously the moment the user taps Pause or Cancel.
+     */
+    private suspend fun suspendEfficiently(
         seconds: Int,
         phase: String,
         nextUrl: String,
+        currentIndex: Int,
         completed: Int,
         total: Int,
         labelPrefix: String
     ): Boolean {
         val settingsStore = container.settingsStore
-        for (remaining in seconds downTo 1) {
-            if (isStopped || settingsStore.current().isPaused) {
-                return false
-            }
-            val nextIdx = (completed + 1).coerceAtMost(total.coerceAtLeast(1))
-            updateNotificationAndProgress(
-                title = "Archiving $nextIdx of $total…",
-                subtitle = "$labelPrefix ${remaining}s · Next: ${shortHostPath(nextUrl)}",
-                phase = phase,
-                currentUrl = nextUrl,
-                completed = completed,
-                total = total,
-                cooldownSeconds = remaining,
-                statusDetail = "$labelPrefix ${remaining}s"
-            )
-            repeat(2) {
-                if (isStopped || settingsStore.current().isPaused) {
-                    return false
-                }
-                delay(500L)
-            }
-        }
-        return !isStopped && !settingsStore.current().isPaused
+        if (isStopped || settingsStore.current().isPaused) return false
+
+        val waitMs = seconds.coerceAtLeast(1) * 1_000L
+        val endsAtMs = System.currentTimeMillis() + waitMs
+
+        updateNotificationAndProgress(
+            title = "Archiving $currentIndex of $total…",
+            subtitle = "$labelPrefix · Next: ${shortHostPath(nextUrl)}",
+            phase = phase,
+            currentUrl = nextUrl,
+            currentIndex = currentIndex,
+            completed = completed,
+            total = total,
+            cooldownUntilMs = endsAtMs,
+            statusDetail = "$labelPrefix · #$currentIndex of $total"
+        )
+
+        val pausedEarly = withTimeoutOrNull(waitMs) {
+            settingsStore.settings.first { it.isPaused }
+            true
+        } ?: false
+
+        return !pausedEarly && !isStopped && !settingsStore.current().isPaused
     }
 
     private suspend fun updateNotificationAndProgress(
@@ -353,9 +386,10 @@ class BatchArchiveWorker(
         subtitle: String,
         phase: String,
         currentUrl: String,
+        currentIndex: Int,
         completed: Int,
         total: Int,
-        cooldownSeconds: Int,
+        cooldownUntilMs: Long,
         statusDetail: String
     ) {
         setForeground(
@@ -370,9 +404,10 @@ class BatchArchiveWorker(
         emitProgress(
             phase = phase,
             currentUrl = currentUrl,
+            currentIndex = currentIndex,
             completed = completed,
             total = total,
-            cooldownSeconds = cooldownSeconds,
+            cooldownUntilMs = cooldownUntilMs,
             statusDetail = statusDetail
         )
     }
@@ -380,18 +415,20 @@ class BatchArchiveWorker(
     private suspend fun emitProgress(
         phase: String,
         currentUrl: String,
+        currentIndex: Int,
         completed: Int,
         total: Int,
-        cooldownSeconds: Int,
+        cooldownUntilMs: Long,
         statusDetail: String
     ) {
         setProgress(
             Data.Builder()
                 .putString(KEY_PHASE, phase)
                 .putString(KEY_CURRENT_URL, currentUrl)
+                .putInt(KEY_CURRENT_INDEX, currentIndex)
                 .putInt(KEY_COMPLETED_COUNT, completed)
                 .putInt(KEY_TOTAL_COUNT, total)
-                .putInt(KEY_COOLDOWN_REMAINING, cooldownSeconds)
+                .putLong(KEY_COOLDOWN_UNTIL_MS, cooldownUntilMs)
                 .putString(KEY_STATUS_DETAIL, statusDetail)
                 .build()
         )
@@ -404,15 +441,7 @@ class BatchArchiveWorker(
         total: Int,
         indeterminate: Boolean
     ): ForegroundInfo {
-        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = createMainPendingIntent()
 
         val notification = NotificationCompat.Builder(
             applicationContext,
@@ -438,6 +467,51 @@ class BatchArchiveWorker(
         )
     }
 
+    private fun postCompletionSummaryNotification(archived: Int, failed: Int, total: Int) {
+        if (total <= 0) return
+        val hasPermission = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) return
+
+        val summary = if (failed > 0) {
+            "$archived saved · $failed failed · Open History for details"
+        } else {
+            "All $archived URLs archived successfully · Open History"
+        }
+
+        val notification = NotificationCompat.Builder(
+            applicationContext,
+            WaybackBatchApplication.CHANNEL_BATCH_PROGRESS
+        )
+            .setSmallIcon(R.drawable.ic_stat_archive)
+            .setContentTitle("Wayback Batch Complete")
+            .setContentText(summary)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(createMainPendingIntent())
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(applicationContext)
+                .notify(COMPLETION_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun createMainPendingIntent(): PendingIntent {
+        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            applicationContext,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun shortHostPath(url: String): String {
         val clean = url.removePrefix("https://").removePrefix("http://")
         return if (clean.length > 44) "${clean.take(41)}…" else clean
@@ -446,12 +520,14 @@ class BatchArchiveWorker(
     companion object {
         const val UNIQUE_WORK_NAME = "wayback_spn2_batch_worker"
         const val NOTIFICATION_ID = 4107
+        const val COMPLETION_NOTIFICATION_ID = 4108
 
         const val KEY_PHASE = "phase"
         const val KEY_CURRENT_URL = "current_url"
+        const val KEY_CURRENT_INDEX = "current_index"
         const val KEY_COMPLETED_COUNT = "completed_count"
         const val KEY_TOTAL_COUNT = "total_count"
-        const val KEY_COOLDOWN_REMAINING = "cooldown_remaining"
+        const val KEY_COOLDOWN_UNTIL_MS = "cooldown_until_ms"
         const val KEY_STATUS_DETAIL = "status_detail"
         const val KEY_ERROR_MESSAGE = "error_message"
 

@@ -16,7 +16,8 @@ data class BatchWorkStatus(
     val isEnqueued: Boolean = false,
     val phase: String = BatchArchiveWorker.PHASE_IDLE,
     val currentUrl: String = "",
-    val cooldownRemainingSeconds: Int = 0,
+    val currentIndex: Int = 0,
+    val cooldownUntilMs: Long = 0L,
     val statusDetail: String = "",
     val lastError: String? = null
 )
@@ -39,7 +40,8 @@ class BatchWorkCoordinator(context: Context) {
                     phase = progress.getString(BatchArchiveWorker.KEY_PHASE)
                         ?: BatchArchiveWorker.PHASE_SUBMITTING,
                     currentUrl = progress.getString(BatchArchiveWorker.KEY_CURRENT_URL).orEmpty(),
-                    cooldownRemainingSeconds = progress.getInt(BatchArchiveWorker.KEY_COOLDOWN_REMAINING, 0),
+                    currentIndex = progress.getInt(BatchArchiveWorker.KEY_CURRENT_INDEX, 0),
+                    cooldownUntilMs = progress.getLong(BatchArchiveWorker.KEY_COOLDOWN_UNTIL_MS, 0L),
                     statusDetail = progress.getString(BatchArchiveWorker.KEY_STATUS_DETAIL).orEmpty()
                 )
 

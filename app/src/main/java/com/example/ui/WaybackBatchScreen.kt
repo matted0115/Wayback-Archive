@@ -71,6 +71,7 @@ import com.example.ui.components.BottomModeSwitcher
 import com.example.ui.components.CredentialsBottomSheet
 import com.example.ui.components.ExportFormatSheet
 import com.example.ui.components.HistoryView
+import com.example.ui.components.ItemDetailBottomSheet
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ThumbControlDock
 import com.example.ui.components.TopHeaderBar
@@ -78,11 +79,12 @@ import com.example.ui.theme.WaybackTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.charset.Charset
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private const val MAX_IMPORT_BYTES = 5 * 1024 * 1024
+private const val MAX_IMPORT_BYTES = 20 * 1024 * 1024
 private const val ARCHIVE_S3_PORTAL_URL = "https://archive.org/account/s3.php"
 
 @Composable
@@ -96,7 +98,6 @@ fun WaybackBatchScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val ext = WaybackTheme.extendedColors
 
-    // Return smoothly from History tab back to Archive tab on Android 15 predictive back
     BackHandler(enabled = uiState.activeTab == AppTab.HISTORY) {
         viewModel.selectTab(AppTab.ARCHIVE)
     }
@@ -137,7 +138,7 @@ fun WaybackBatchScreen(
         }
     }
 
-    // SAF import supporting .txt and .csv cleanly on Samsung One UI 7 My Files
+    // Universal SAF picker for .txt, .csv, and plain text files on Samsung One UI 7 My Files
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -147,7 +148,7 @@ fun WaybackBatchScreen(
                 if (content != null) {
                     viewModel.importUrlsFromFileText(content)
                 } else {
-                    viewModel.notifyMessage("Unable to read selected file.")
+                    viewModel.notifyMessage("Unable to read selected text file.")
                 }
             }
         }
@@ -183,13 +184,13 @@ fun WaybackBatchScreen(
         }
     }
 
-    val handleCopySnapshot: (String) -> Unit = { snapshotUrl ->
-        copyToClipboard(context, snapshotUrl)
-        viewModel.notifyMessage("Snapshot link copied", isSuccess = true)
+    val handleCopyUrl: (String) -> Unit = { url ->
+        copyToClipboard(context, url)
+        viewModel.notifyMessage("Link copied to clipboard", isSuccess = true)
     }
 
-    val handleOpenSnapshot: (String) -> Unit = { snapshotUrl ->
-        val opened = openExternalUrl(context, snapshotUrl)
+    val handleOpenUrl: (String) -> Unit = { url ->
+        val opened = openExternalUrl(context, url)
         if (!opened) {
             viewModel.notifyMessage("No browser found to open link.")
         }
@@ -260,8 +261,9 @@ fun WaybackBatchScreen(
                         AppTab.ARCHIVE -> {
                             ArchiveWorkspaceView(
                                 uiState = uiState,
-                                onCopySnapshot = handleCopySnapshot,
-                                onOpenSnapshot = handleOpenSnapshot,
+                                onItemClick = viewModel::openItemDetail,
+                                onCopySnapshot = handleCopyUrl,
+                                onOpenSnapshot = handleOpenUrl,
                                 onRetryItem = viewModel::retrySingleItem,
                                 onRemoveItem = viewModel::removeItem,
                                 onInputTextChanged = viewModel::onInputTextChanged,
@@ -269,9 +271,7 @@ fun WaybackBatchScreen(
                                 onImportFile = {
                                     importDocumentLauncher.launch(
                                         arrayOf(
-                                            "text/plain",
-                                            "text/csv",
-                                            "text/comma-separated-values",
+                                            "text/*",
                                             "application/csv",
                                             "application/octet-stream"
                                         )
@@ -291,8 +291,9 @@ fun WaybackBatchScreen(
                                 uiState = uiState,
                                 onSelectFilter = viewModel::onHistoryFilterSelected,
                                 onSearchChanged = viewModel::onHistorySearchChanged,
-                                onCopySnapshot = handleCopySnapshot,
-                                onOpenSnapshot = handleOpenSnapshot,
+                                onItemClick = viewModel::openItemDetail,
+                                onCopySnapshot = handleCopyUrl,
+                                onOpenSnapshot = handleOpenUrl,
                                 onRetryItem = viewModel::retrySingleItem,
                                 onRemoveItem = viewModel::removeItem,
                                 onRetryAllFailed = viewModel::retryFailed,
@@ -305,6 +306,21 @@ fun WaybackBatchScreen(
                 }
             }
         }
+    }
+
+    // Tap-to-inspect Item Detail Sheet
+    val detailItem = uiState.selectedDetailItem
+    if (detailItem != null) {
+        ItemDetailBottomSheet(
+            item = detailItem,
+            position = uiState.itemPositions[detailItem.id] ?: 0,
+            totalCount = uiState.totalCount,
+            onDismiss = viewModel::dismissItemDetail,
+            onCopyUrl = handleCopyUrl,
+            onOpenUrl = handleOpenUrl,
+            onRetryItem = viewModel::retrySingleItem,
+            onRemoveItem = viewModel::removeItem
+        )
     }
 
     if (uiState.showCredentialsSheet) {
@@ -361,7 +377,7 @@ fun WaybackBatchScreen(
             },
             text = {
                 Text(
-                    text = "This cancels any active batch and removes all ${uiState.totalCount} records from local history. Export first if you want a backup.",
+                    text = "This stops any active batch and removes all ${uiState.totalCount} saved records from local storage. Export first if you want a backup.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -391,6 +407,7 @@ fun WaybackBatchScreen(
 @Composable
 private fun ArchiveWorkspaceView(
     uiState: MainUiState,
+    onItemClick: (Long) -> Unit,
     onCopySnapshot: (String) -> Unit,
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
@@ -409,7 +426,6 @@ private fun ArchiveWorkspaceView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Upper feed: active/queued items or sleek AMOLED empty state
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -441,6 +457,9 @@ private fun ArchiveWorkspaceView(
                     ) { item ->
                         ArchiveQueueCard(
                             item = item,
+                            position = uiState.itemPositions[item.id] ?: 0,
+                            totalCount = uiState.totalCount,
+                            onCardClick = { onItemClick(item.id) },
                             onCopySnapshot = onCopySnapshot,
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
@@ -457,7 +476,6 @@ private fun ArchiveWorkspaceView(
             }
         }
 
-        // Thumb-friendly bottom control dock (anchored in lower 65% reachability zone)
         ThumbControlDock(
             uiState = uiState,
             onInputTextChanged = onInputTextChanged,
@@ -491,7 +509,7 @@ private fun EmptyQueueState(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(152.dp),
+                .height(148.dp),
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.background,
             border = BorderStroke(1.dp, ext.hairlineBorder)
@@ -520,7 +538,7 @@ private fun EmptyQueueState(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Text(
             text = if (hasHistoryItems) "Queue Clear" else stringResource(R.string.empty_queue_title),
@@ -533,7 +551,7 @@ private fun EmptyQueueState(
 
         Text(
             text = if (hasHistoryItems) {
-                "$archivedCount saved and $failedCount failed in History. Paste new URLs below to start another batch."
+                "$archivedCount saved and $failedCount failed in History. Paste links or import a .txt file below."
             } else {
                 stringResource(R.string.empty_queue_body)
             },
@@ -546,7 +564,7 @@ private fun EmptyQueueState(
 
 private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Wayback Snapshot URL", text))
+    clipboard.setPrimaryClip(ClipData.newPlainText("Wayback URL", text))
 }
 
 private fun openExternalUrl(context: Context, url: String): Boolean {
@@ -560,15 +578,38 @@ private fun openExternalUrl(context: Context, url: String): Boolean {
     }.getOrDefault(false)
 }
 
+/**
+ * Decodes .txt / .csv files seamlessly across UTF-8 (with or without BOM),
+ * UTF-16LE, and UTF-16BE (common on Windows Notepad & Bengali text editors).
+ */
 private suspend fun readTextFromUri(context: Context, uri: Uri): String? =
     withContext(Dispatchers.IO) {
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 val bytes = stream.readNBytes(MAX_IMPORT_BYTES)
-                bytes.toString(Charsets.UTF_8)
+                decodeTextWithBomDetection(bytes)
             }
         }.getOrNull()
     }
+
+private fun decodeTextWithBomDetection(bytes: ByteArray): String {
+    if (bytes.size >= 3 &&
+        bytes[0] == 0xEF.toByte() &&
+        bytes[1] == 0xBB.toByte() &&
+        bytes[2] == 0xBF.toByte()
+    ) {
+        return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+    }
+    if (bytes.size >= 2) {
+        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16LE"))
+        }
+        if (bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16BE"))
+        }
+    }
+    return String(bytes, Charsets.UTF_8)
+}
 
 private suspend fun writeTextToUri(context: Context, uri: Uri, content: String): Boolean =
     withContext(Dispatchers.IO) {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileUpload
@@ -35,7 +36,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -78,6 +79,7 @@ fun ThumbControlDock(
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
     val detectedCount = uiState.detectedInputUrls.size
+    val showStatusStrip = detectedCount > 0 || uiState.settings.stripTrackingParams || uiState.settings.captureOutlinks
 
     Surface(
         modifier = modifier
@@ -93,9 +95,9 @@ fun ThumbControlDock(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Optional tracking-cleaner & detected-links status row
+            // Subtle active-option pills + live detected-links badge
             AnimatedVisibility(
-                visible = detectedCount > 0 || uiState.settings.stripTrackingParams,
+                visible = showStatusStrip,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
@@ -104,41 +106,36 @@ fun ThumbControlDock(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (uiState.settings.stripTrackingParams) {
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSettings()
-                            },
-                            shape = CircleShape,
-                            color = ext.cyanContainer,
-                            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)),
-                            modifier = Modifier.testTag("tracking_cleaner_active_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FilterAlt,
-                                    contentDescription = null,
-                                    tint = ext.cyanAccent,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = if (uiState.cleanedTrackingCount > 0) {
-                                        "Tracking cleaned (${uiState.cleanedTrackingCount})"
-                                    } else {
-                                        "Tracking filter ON"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.cyanAccent
-                                )
-                            }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (uiState.settings.captureOutlinks) {
+                            OptionActiveBadge(
+                                icon = Icons.Rounded.AccountTree,
+                                text = "Outlinks ON",
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenSettings()
+                                },
+                                testTag = "outlinks_active_pill"
+                            )
                         }
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
+                        if (uiState.settings.stripTrackingParams) {
+                            OptionActiveBadge(
+                                icon = Icons.Rounded.FilterAlt,
+                                text = if (uiState.cleanedTrackingCount > 0) {
+                                    "Cleaned (${uiState.cleanedTrackingCount})"
+                                } else {
+                                    "Clean URLs ON"
+                                },
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenSettings()
+                                },
+                                testTag = "tracking_cleaner_active_pill"
+                            )
+                        }
                     }
 
                     AnimatedVisibility(
@@ -168,13 +165,13 @@ fun ThumbControlDock(
                 }
             }
 
-            // Straightforward multi-line URL input box
+            // Straightforward multi-URL input box
             OutlinedTextField(
                 value = uiState.inputText,
                 onValueChange = onInputTextChanged,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 68.dp, max = 120.dp)
+                    .heightIn(min = 66.dp, max = 116.dp)
                     .testTag("multi_url_input"),
                 placeholder = {
                     Text(
@@ -217,7 +214,7 @@ fun ThumbControlDock(
                 } else null
             )
 
-            // Instant Queue CTA appears cleanly when valid links are detected
+            // Instant Queue CTA when valid URLs are detected
             AnimatedVisibility(
                 visible = detectedCount > 0,
                 enter = fadeIn() + expandVertically(
@@ -250,21 +247,21 @@ fun ThumbControlDock(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Add $detectedCount URL${if (detectedCount == 1) "" else "s"} to Queue",
+                        text = "Save $detectedCount URL${if (detectedCount == 1) "" else "s"} to Queue",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            // Secondary utility row: Import, Delay, and Retry Failed (when relevant)
+            // Simple utility row: Import .txt, Options (delay + outlinks + tracking filter), Retry
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DockActionChip(
                     icon = Icons.Rounded.FileUpload,
-                    label = stringResource(R.string.import_file_action),
+                    label = "Import .txt",
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onImportFile()
@@ -275,8 +272,8 @@ fun ThumbControlDock(
                 )
 
                 DockActionChip(
-                    icon = Icons.Rounded.Timer,
-                    label = "${uiState.settings.cooldownSeconds}s Delay",
+                    icon = Icons.Rounded.Tune,
+                    label = "Options · ${uiState.settings.cooldownSeconds}s",
                     accentColor = ext.cyanAccent,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -297,13 +294,13 @@ fun ThumbControlDock(
                             onRetryFailed()
                         },
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1f)
                             .testTag("retry_failed_button")
                     )
                 }
             }
 
-            // Primary Start / Pause / Resume / Cancel transport button
+            // Bold primary Start / Pause / Resume / Stop button
             val transportMode = when {
                 uiState.isBatchActive -> TransportMode.RUNNING
                 uiState.settings.isPaused && uiState.hasPendingWork -> TransportMode.PAUSED
@@ -488,6 +485,41 @@ private enum class TransportMode {
     IDLE,
     RUNNING,
     PAUSED
+}
+
+@Composable
+private fun OptionActiveBadge(
+    icon: ImageVector,
+    text: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = ext.cyanContainer,
+        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = ext.cyanAccent,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = ext.cyanAccent
+            )
+        }
+    }
 }
 
 @Composable
