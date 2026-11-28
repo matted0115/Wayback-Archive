@@ -13,6 +13,36 @@ import org.junit.Test
 class UrlParserAndExportTest {
 
     @Test
+    fun extractUrls_preservesExactTrackingParamsByDefault() {
+        val raw = "https://Example.COM/article?id=42&utm_source=twitter&fbclid=abc123"
+        val extracted = UrlParser.extractUrls(raw, stripTrackingParams = false)
+        assertEquals(
+            listOf("https://example.com/article?id=42&utm_source=twitter&fbclid=abc123"),
+            extracted
+        )
+    }
+
+    @Test
+    fun extractUrls_stripsTrackingParamsWhenOptionalToggleEnabled() {
+        val raw = """
+            https://example.com/article?id=42&utm_source=twitter&utm_medium=social&fbclid=xyz#section2
+            https://youtu.be/dQw4w9WgXcQ?si=sharetoken123&t=45
+            https://example.com/clean?gclid=999
+        """.trimIndent()
+
+        val result = UrlParser.extractUrlsDetailed(raw, stripTrackingParams = true)
+        assertEquals(3, result.cleanedTrackingCount)
+        assertEquals(
+            listOf(
+                "https://example.com/article?id=42#section2",
+                "https://youtu.be/dQw4w9WgXcQ?t=45",
+                "https://example.com/clean"
+            ),
+            result.urls
+        )
+    }
+
+    @Test
     fun extractUrls_deduplicatesAndCleansPunctuation() {
         val raw = """
             Check https://Example.COM/article, and (https://archive.org/about).

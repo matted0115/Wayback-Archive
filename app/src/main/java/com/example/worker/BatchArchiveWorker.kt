@@ -338,7 +338,12 @@ class BatchArchiveWorker(
                 cooldownSeconds = remaining,
                 statusDetail = "$labelPrefix ${remaining}s"
             )
-            delay(1_000L)
+            repeat(2) {
+                if (isStopped || settingsStore.current().isPaused) {
+                    return false
+                }
+                delay(500L)
+            }
         }
         return !isStopped && !settingsStore.current().isPaused
     }

@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +51,7 @@ fun SettingsBottomSheet(
     settings: BatchSettings,
     onDismiss: () -> Unit,
     onCooldownChanged: (Int) -> Unit,
+    onStripTrackingParamsChanged: (Boolean) -> Unit,
     onCaptureOutlinksChanged: (Boolean) -> Unit,
     onSkipFirstArchiveChanged: (Boolean) -> Unit
 ) {
@@ -70,10 +73,11 @@ fun SettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -99,7 +103,7 @@ fun SettingsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Rate-limit protection & SPN2 flags",
+                        text = "Rate-limit delay, URL cleaning & SPN2 flags",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -144,7 +148,7 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Wait between URL submissions to prevent HTTP 429 rate limits. Auto exponential backoff also triggers if 429 occurs.",
+                        text = "Delay between URL submissions to prevent HTTP 429 rate limits. Auto backoff still protects you if 429 occurs.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -198,6 +202,19 @@ fun SettingsBottomSheet(
                 }
             }
 
+            // Optional Tracking Parameter Cleaner (Default OFF — archives exact URL by default)
+            OptionToggleCard(
+                title = stringResource(R.string.strip_tracking_label),
+                subtitle = stringResource(R.string.strip_tracking_desc),
+                paramTag = if (settings.stripTrackingParams) "Optional · Active" else "Optional · Off (exact URLs archived)",
+                checked = settings.stripTrackingParams,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onStripTrackingParamsChanged(it)
+                },
+                testTag = "toggle_strip_tracking"
+            )
+
             // SPN2 Parameter Toggles
             OptionToggleCard(
                 title = stringResource(R.string.capture_outlinks_label),
@@ -243,7 +260,7 @@ private fun OptionToggleCard(
         color = ext.surfaceElevated,
         border = BorderStroke(
             width = 1.dp,
-            color = if (checked) ext.cyanAccent.copy(alpha = 0.4f) else ext.hairlineBorderStrong
+            color = if (checked) ext.cyanAccent.copy(alpha = 0.45f) else ext.hairlineBorderStrong
         )
     ) {
         Row(
@@ -270,7 +287,7 @@ private fun OptionToggleCard(
                 Text(
                     text = paramTag,
                     style = MaterialTheme.typography.labelSmall,
-                    color = ext.cyanAccent.copy(alpha = 0.85f)
+                    color = if (checked) ext.cyanAccent else ext.textMuted
                 )
             }
 

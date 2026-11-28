@@ -28,11 +28,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class QueueFilter(val label: String) {
+enum class AppTab {
+    ARCHIVE,
+    HISTORY
+}
+
+enum class HistoryFilter(val label: String) {
     ALL("All"),
-    ACTIVE("Active"),
-    ARCHIVED("Archived"),
-    FAILED("Failed")
+    WORKING("Working"),
+    SUCCESSFUL("Successful"),
+    FAILED("Failed"),
+    QUEUED("Queued")
 }
 
 sealed interface KeyVerificationState {
@@ -48,39 +54,47 @@ sealed interface UiEvent {
 }
 
 data class MainUiState(
+    val activeTab: AppTab = AppTab.ARCHIVE,
     val allItems: List<ArchiveItemEntity> = emptyList(),
-    val filteredItems: List<ArchiveItemEntity> = emptyList(),
-    val selectedFilter: QueueFilter = QueueFilter.ALL,
+    val activeQueueItems: List<ArchiveItemEntity> = emptyList(),
+    val historyItems: List<ArchiveItemEntity> = emptyList(),
+    val historyFilter: HistoryFilter = HistoryFilter.ALL,
+    val historySearchQuery: String = "",
     val inputText: String = "",
     val detectedInputUrls: List<String> = emptyList(),
+    val cleanedTrackingCount: Int = 0,
     val credentials: S3Credentials = S3Credentials(),
     val settings: BatchSettings = BatchSettings(),
     val workStatus: BatchWorkStatus = BatchWorkStatus(),
     val showCredentialsSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showExportSheet: Boolean = false,
+    val showClearHistoryDialog: Boolean = false,
     val verificationState: KeyVerificationState = KeyVerificationState.Idle
 ) {
     val totalCount: Int get() = allItems.size
     val queuedCount: Int get() = allItems.count { it.status == ArchiveStatus.QUEUED }
-    val inFlightCount: Int get() = allItems.count {
+    val workingCount: Int get() = allItems.count {
         it.status == ArchiveStatus.SUBMITTING || it.status == ArchiveStatus.PROCESSING
     }
     val archivedCount: Int get() = allItems.count { it.status == ArchiveStatus.ARCHIVED }
     val failedCount: Int get() = allItems.count { it.status == ArchiveStatus.FAILED }
     val resolvedCount: Int get() = archivedCount + failedCount
-    val hasPendingWork: Boolean get() = queuedCount > 0 || inFlightCount > 0
+    val hasPendingWork: Boolean get() = queuedCount > 0 || workingCount > 0
     val isBatchActive: Boolean get() = workStatus.isRunning || workStatus.isEnqueued
     val progressFraction: Float
         get() = if (totalCount == 0) 0f else (resolvedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
 }
 
 private data class LocalEditorState(
+    val activeTab: AppTab = AppTab.ARCHIVE,
     val inputText: String = "",
-    val selectedFilter: QueueFilter = QueueFilter.ALL,
+    val historyFilter: HistoryFilter = HistoryFilter.ALL,
+    val historySearchQuery: String = "",
     val showCredentialsSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showExportSheet: Boolean = false,
+    val showClearHistoryDialog: Boolean = false,
     val verificationState: KeyVerificationState = KeyVerificationState.Idle
 )
 
@@ -102,6 +116,7 @@ class MainViewModel(
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     private var wasRunningPreviously = false
+    private var cancelledByUser = false
     private var lastReportedWorkerError: String? = null
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -111,31 +126,71 @@ class MainViewModel(
         workCoordinator.workStatus,
         localState
     ) { items, credentials, settings, workStatus, editor ->
-        val filtered = when (editor.selectedFilter) {
-            QueueFilter.ALL -> items
-            QueueFilter.ACTIVE -> items.filter {
-                it.status == ArchiveStatus.QUEUED ||
-                    it.status == ArchiveStatus.SUBMITTING ||
-                    it.status == ArchiveStatus.PROCESSING
+        val activeQueue = items
+            .filter {
+                it.status == ArchiveStatus.SUBMITTING ||
+                    it.status == ArchiveStatus.PROCESSING ||
+                    it.status == ArchiveStatus.QUEUED
             }
-            QueueFilter.ARCHIVED -> items.filter { it.status == ArchiveStatus.ARCHIVED }
-            QueueFilter.FAILED -> items.filter { it.status == ArchiveStatus.FAILED }
-        }
+            .sortedWith(
+                compareBy<ArchiveItemEntity> { item ->
+                    when (item.status) {
+                        ArchiveStatus.PROCESSING -> 0
+                        ArchiveStatus.SUBMITTING -> 1
+                        ArchiveStatus.QUEUED -> 2
+                        else -> 3
+                    }
+                }.thenBy { it.createdAt }
+            )
 
-        val detected = UrlParser.extractUrls(editor.inputText)
+        val query = editor.historySearchQuery.trim()
+        val historyFiltered = items
+            .asSequence()
+            .filter { item ->
+                when (editor.historyFilter) {
+                    HistoryFilter.ALL -> true
+                    HistoryFilter.WORKING ->
+                        item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
+                    HistoryFilter.SUCCESSFUL -> item.status == ArchiveStatus.ARCHIVED
+                    HistoryFilter.FAILED -> item.status == ArchiveStatus.FAILED
+                    HistoryFilter.QUEUED -> item.status == ArchiveStatus.QUEUED
+                }
+            }
+            .filter { item ->
+                if (query.isEmpty()) {
+                    true
+                } else {
+                    item.originalUrl.contains(query, ignoreCase = true) ||
+                        item.snapshotUrl.orEmpty().contains(query, ignoreCase = true) ||
+                        item.errorMessage.orEmpty().contains(query, ignoreCase = true) ||
+                        item.jobId.orEmpty().contains(query, ignoreCase = true)
+                }
+            }
+            .sortedByDescending { it.updatedAt }
+            .toList()
+
+        val parsedInput = UrlParser.extractUrlsDetailed(
+            rawText = editor.inputText,
+            stripTrackingParams = settings.stripTrackingParams
+        )
 
         MainUiState(
+            activeTab = editor.activeTab,
             allItems = items,
-            filteredItems = filtered,
-            selectedFilter = editor.selectedFilter,
+            activeQueueItems = activeQueue,
+            historyItems = historyFiltered,
+            historyFilter = editor.historyFilter,
+            historySearchQuery = editor.historySearchQuery,
             inputText = editor.inputText,
-            detectedInputUrls = detected,
+            detectedInputUrls = parsedInput.urls,
+            cleanedTrackingCount = parsedInput.cleanedTrackingCount,
             credentials = credentials,
             settings = settings,
             workStatus = workStatus,
             showCredentialsSheet = editor.showCredentialsSheet,
             showSettingsSheet = editor.showSettingsSheet,
             showExportSheet = editor.showExportSheet,
+            showClearHistoryDialog = editor.showClearHistoryDialog,
             verificationState = editor.verificationState
         )
     }.stateIn(
@@ -160,54 +215,71 @@ class MainViewModel(
                     if (!err.isNullOrBlank() && err != lastReportedWorkerError) {
                         lastReportedWorkerError = err
                         _events.emit(UiEvent.Snackbar(err))
-                    } else if (!settingsStore.current().isPaused) {
+                    } else if (!cancelledByUser && !settingsStore.current().isPaused) {
                         val queuedLeft = repository.countByStatus(ArchiveStatus.QUEUED)
                         val archived = repository.countByStatus(ArchiveStatus.ARCHIVED)
                         if (queuedLeft == 0 && archived > 0) {
                             _events.emit(UiEvent.BatchCompletedHaptic)
                             _events.emit(
                                 UiEvent.Snackbar(
-                                    message = "Batch complete · $archived snapshots archived",
+                                    message = "Batch complete · $archived archived",
                                     isSuccess = true
                                 )
                             )
                         }
                     }
+                    cancelledByUser = false
                 }
                 if (currentlyRunning) {
                     lastReportedWorkerError = null
+                    cancelledByUser = false
                 }
                 wasRunningPreviously = currentlyRunning
             }
         }
     }
 
+    fun selectTab(tab: AppTab) {
+        localState.update { it.copy(activeTab = tab) }
+    }
+
+    fun openHistoryWithFilter(filter: HistoryFilter) {
+        localState.update { it.copy(activeTab = AppTab.HISTORY, historyFilter = filter) }
+    }
+
+    fun onHistoryFilterSelected(filter: HistoryFilter) {
+        localState.update { it.copy(historyFilter = filter) }
+    }
+
+    fun onHistorySearchChanged(query: String) {
+        localState.update { it.copy(historySearchQuery = query) }
+    }
+
     fun onInputTextChanged(text: String) {
         localState.update { it.copy(inputText = text) }
     }
 
-    fun onFilterSelected(filter: QueueFilter) {
-        localState.update { it.copy(selectedFilter = filter) }
-    }
-
     fun addDetectedUrlsToQueue() {
-        val raw = localState.value.inputText
-        val extracted = UrlParser.extractUrls(raw)
-        if (extracted.isEmpty()) {
-            viewModelScope.launch {
-                _events.emit(UiEvent.Snackbar("No valid http:// or https:// URLs detected."))
-            }
-            return
-        }
-
         viewModelScope.launch {
-            val result = repository.enqueueUrls(extracted)
+            val stripTracking = settingsStore.current().stripTrackingParams
+            val parsed = UrlParser.extractUrlsDetailed(localState.value.inputText, stripTracking)
+            if (parsed.urls.isEmpty()) {
+                _events.emit(UiEvent.Snackbar("No valid http:// or https:// URLs detected."))
+                return@launch
+            }
+
+            val result = repository.enqueueUrls(parsed.urls)
             localState.update { it.copy(inputText = "") }
+            val trackingNote = if (stripTracking && parsed.cleanedTrackingCount > 0) {
+                " · tracking params cleaned"
+            } else {
+                ""
+            }
             val message = when {
                 result.addedCount > 0 && result.duplicateCount > 0 ->
-                    "Added ${result.addedCount} URLs (${result.duplicateCount} duplicates skipped)"
+                    "Queued ${result.addedCount} URLs (${result.duplicateCount} duplicates skipped)$trackingNote"
                 result.addedCount > 0 ->
-                    "Added ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"} to queue"
+                    "Queued ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"}$trackingNote"
                 else ->
                     "All ${result.duplicateCount} URLs are already in your queue"
             }
@@ -216,33 +288,32 @@ class MainViewModel(
     }
 
     fun onSharedTextReceived(sharedText: String) {
-        val extracted = UrlParser.extractUrls(sharedText)
-        if (extracted.isEmpty()) {
-            viewModelScope.launch {
-                _events.emit(UiEvent.Snackbar("Shared text contained no valid http/https links."))
-            }
-            return
-        }
         viewModelScope.launch {
+            val stripTracking = settingsStore.current().stripTrackingParams
+            val extracted = UrlParser.extractUrls(sharedText, stripTracking)
+            if (extracted.isEmpty()) {
+                _events.emit(UiEvent.Snackbar("Shared text contained no valid http/https links."))
+                return@launch
+            }
             val result = repository.enqueueUrls(extracted)
+            localState.update { it.copy(activeTab = AppTab.ARCHIVE) }
             val msg = if (result.addedCount > 0) {
-                "Shared ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"} into archive queue"
+                "Added ${result.addedCount} shared URL${if (result.addedCount == 1) "" else "s"} to queue"
             } else {
-                "Shared URL already in queue"
+                "Shared URL already exists in history"
             }
             _events.emit(UiEvent.Snackbar(msg, isSuccess = result.addedCount > 0))
         }
     }
 
     fun importUrlsFromFileText(content: String) {
-        val extracted = UrlParser.extractUrls(content)
-        if (extracted.isEmpty()) {
-            viewModelScope.launch {
-                _events.emit(UiEvent.Snackbar("No valid URLs found in the selected file."))
-            }
-            return
-        }
         viewModelScope.launch {
+            val stripTracking = settingsStore.current().stripTrackingParams
+            val extracted = UrlParser.extractUrls(content, stripTracking)
+            if (extracted.isEmpty()) {
+                _events.emit(UiEvent.Snackbar("No valid URLs found in the selected file."))
+                return@launch
+            }
             val result = repository.enqueueUrls(extracted)
             val msg = when {
                 result.addedCount > 0 && result.duplicateCount > 0 ->
@@ -250,21 +321,15 @@ class MainViewModel(
                 result.addedCount > 0 ->
                     "Imported ${result.addedCount} URL${if (result.addedCount == 1) "" else "s"}"
                 else ->
-                    "All imported URLs were already queued"
+                    "All imported URLs were already saved"
             }
             _events.emit(UiEvent.Snackbar(msg, isSuccess = result.addedCount > 0))
         }
     }
 
-    suspend fun buildExportCsv(): String {
-        val items = repository.getAllSnapshot()
-        return ExportFormatter.toCsv(items)
-    }
+    suspend fun buildExportCsv(): String = ExportFormatter.toCsv(repository.getAllSnapshot())
 
-    suspend fun buildExportText(): String {
-        val items = repository.getAllSnapshot()
-        return ExportFormatter.toPlainText(items)
-    }
+    suspend fun buildExportText(): String = ExportFormatter.toPlainText(repository.getAllSnapshot())
 
     fun startBatch() {
         viewModelScope.launch {
@@ -278,6 +343,7 @@ class MainViewModel(
                 _events.emit(UiEvent.Snackbar("No queued URLs to archive."))
                 return@launch
             }
+            cancelledByUser = false
             settingsStore.setPaused(false)
             workCoordinator.startOrResume()
         }
@@ -286,16 +352,13 @@ class MainViewModel(
     fun pauseBatch() {
         viewModelScope.launch {
             settingsStore.setPaused(true)
-            _events.emit(UiEvent.Snackbar("Pausing batch after current step…"))
+            _events.emit(UiEvent.Snackbar("Pausing batch…"))
         }
-    }
-
-    fun resumeBatch() {
-        startBatch()
     }
 
     fun cancelBatch() {
         viewModelScope.launch {
+            cancelledByUser = true
             settingsStore.setPaused(false)
             workCoordinator.cancel()
             repository.resetInFlightToQueued()
@@ -312,6 +375,7 @@ class MainViewModel(
             }
             _events.emit(UiEvent.Snackbar("Re-queued $resetCount failed URL${if (resetCount == 1) "" else "s"}"))
             if (credentialsStore.current().isConfigured && !uiState.value.isBatchActive) {
+                cancelledByUser = false
                 settingsStore.setPaused(false)
                 workCoordinator.startOrResume()
             }
@@ -321,7 +385,7 @@ class MainViewModel(
     fun retrySingleItem(id: Long) {
         viewModelScope.launch {
             repository.resetItemToQueued(id)
-            _events.emit(UiEvent.Snackbar("URL moved back to queue"))
+            _events.emit(UiEvent.Snackbar("Moved back to queue"))
         }
     }
 
@@ -335,17 +399,27 @@ class MainViewModel(
         viewModelScope.launch {
             val removed = repository.deleteCompleted()
             if (removed > 0) {
-                _events.emit(UiEvent.Snackbar("Cleared $removed archived snapshot${if (removed == 1) "" else "s"}"))
+                _events.emit(UiEvent.Snackbar("Cleared $removed archived record${if (removed == 1) "" else "s"}"))
             }
         }
     }
 
-    fun clearAllQueue() {
+    fun requestClearAllHistory() {
+        localState.update { it.copy(showClearHistoryDialog = true) }
+    }
+
+    fun dismissClearAllHistory() {
+        localState.update { it.copy(showClearHistoryDialog = false) }
+    }
+
+    fun confirmClearAllHistory() {
         viewModelScope.launch {
+            cancelledByUser = true
             workCoordinator.cancel()
             settingsStore.setPaused(false)
             repository.clearAll()
-            _events.emit(UiEvent.Snackbar("Archive queue cleared"))
+            localState.update { it.copy(showClearHistoryDialog = false) }
+            _events.emit(UiEvent.Snackbar("History cleared"))
         }
     }
 
@@ -406,7 +480,7 @@ class MainViewModel(
             )
         }
         viewModelScope.launch {
-            _events.emit(UiEvent.Snackbar("S3 credentials encrypted & saved on-device", isSuccess = true))
+            _events.emit(UiEvent.Snackbar("S3 keys encrypted & saved on-device", isSuccess = true))
         }
     }
 
@@ -414,7 +488,7 @@ class MainViewModel(
         credentialsStore.clear()
         localState.update { it.copy(verificationState = KeyVerificationState.Idle) }
         viewModelScope.launch {
-            _events.emit(UiEvent.Snackbar("Stored S3 credentials cleared"))
+            _events.emit(UiEvent.Snackbar("Stored S3 keys cleared"))
         }
     }
 
@@ -444,10 +518,16 @@ class MainViewModel(
         }
     }
 
+    fun setStripTrackingParams(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setStripTrackingParams(enabled)
+        }
+    }
+
     fun openExportSheet() {
         if (uiState.value.allItems.isEmpty()) {
             viewModelScope.launch {
-                _events.emit(UiEvent.Snackbar("Queue is empty — nothing to export yet."))
+                _events.emit(UiEvent.Snackbar("History is empty — nothing to export yet."))
             }
             return
         }

@@ -24,6 +24,7 @@ class SettingsStore(private val context: Context) {
                 .coerceIn(BatchSettings.MIN_COOLDOWN_SECONDS, BatchSettings.MAX_COOLDOWN_SECONDS),
             captureOutlinks = prefs[KEY_CAPTURE_OUTLINKS] ?: false,
             skipFirstArchive = prefs[KEY_SKIP_FIRST_ARCHIVE] ?: false,
+            stripTrackingParams = prefs[KEY_STRIP_TRACKING_PARAMS] ?: false,
             isPaused = prefs[KEY_IS_PAUSED] ?: false
         )
     }
@@ -46,6 +47,10 @@ class SettingsStore(private val context: Context) {
         context.batchSettingsDataStore.edit { it[KEY_SKIP_FIRST_ARCHIVE] = enabled }
     }
 
+    suspend fun setStripTrackingParams(enabled: Boolean) {
+        context.batchSettingsDataStore.edit { it[KEY_STRIP_TRACKING_PARAMS] = enabled }
+    }
+
     suspend fun setPaused(paused: Boolean) {
         context.batchSettingsDataStore.edit { it[KEY_IS_PAUSED] = paused }
     }
@@ -54,6 +59,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_COOLDOWN_SECONDS = intPreferencesKey("cooldown_seconds")
         private val KEY_CAPTURE_OUTLINKS = booleanPreferencesKey("capture_outlinks")
         private val KEY_SKIP_FIRST_ARCHIVE = booleanPreferencesKey("skip_first_archive")
+        private val KEY_STRIP_TRACKING_PARAMS = booleanPreferencesKey("strip_tracking_params")
         private val KEY_IS_PAUSED = booleanPreferencesKey("is_paused")
     }
 }

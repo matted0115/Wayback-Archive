@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -22,23 +23,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -47,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,8 +67,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.components.ArchiveQueueCard
+import com.example.ui.components.BottomModeSwitcher
 import com.example.ui.components.CredentialsBottomSheet
 import com.example.ui.components.ExportFormatSheet
+import com.example.ui.components.HistoryView
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ThumbControlDock
 import com.example.ui.components.TopHeaderBar
@@ -97,7 +96,11 @@ fun WaybackBatchScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val ext = WaybackTheme.extendedColors
 
-    // Observe one-shot snackbars & batch completion haptics
+    // Return smoothly from History tab back to Archive tab on Android 15 predictive back
+    BackHandler(enabled = uiState.activeTab == AppTab.HISTORY) {
+        viewModel.selectTab(AppTab.ARCHIVE)
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
@@ -115,7 +118,6 @@ fun WaybackBatchScreen(
         }
     }
 
-    // Android 15 runtime POST_NOTIFICATIONS launcher before launching Foreground Service
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
@@ -135,7 +137,7 @@ fun WaybackBatchScreen(
         }
     }
 
-    // Import .txt or .csv via Storage Access Framework (zero storage permissions needed)
+    // SAF import supporting .txt and .csv cleanly on Samsung One UI 7 My Files
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -151,7 +153,6 @@ fun WaybackBatchScreen(
         }
     }
 
-    // Export .csv via SAF CreateDocument
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri: Uri? ->
@@ -160,14 +161,13 @@ fun WaybackBatchScreen(
                 val csv = viewModel.buildExportCsv()
                 val ok = writeTextToUri(context, uri, csv)
                 viewModel.notifyMessage(
-                    message = if (ok) "Exported archive results to CSV" else "Failed to write CSV file",
+                    message = if (ok) "Exported history to CSV" else "Failed to write CSV file",
                     isSuccess = ok
                 )
             }
         }
     }
 
-    // Export .txt via SAF CreateDocument
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri: Uri? ->
@@ -176,10 +176,22 @@ fun WaybackBatchScreen(
                 val txt = viewModel.buildExportText()
                 val ok = writeTextToUri(context, uri, txt)
                 viewModel.notifyMessage(
-                    message = if (ok) "Exported archive results to TXT" else "Failed to write TXT file",
+                    message = if (ok) "Exported history to TXT" else "Failed to write TXT file",
                     isSuccess = ok
                 )
             }
+        }
+    }
+
+    val handleCopySnapshot: (String) -> Unit = { snapshotUrl ->
+        copyToClipboard(context, snapshotUrl)
+        viewModel.notifyMessage("Snapshot link copied", isSuccess = true)
+    }
+
+    val handleOpenSnapshot: (String) -> Unit = { snapshotUrl ->
+        val opened = openExternalUrl(context, snapshotUrl)
+        if (!opened) {
+            viewModel.notifyMessage("No browser found to open link.")
         }
     }
 
@@ -198,7 +210,7 @@ fun WaybackBatchScreen(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 ) { data ->
                     Snackbar(
                         snackbarData = data,
@@ -212,41 +224,28 @@ fun WaybackBatchScreen(
                 TopHeaderBar(
                     uiState = uiState,
                     onOpenCredentials = viewModel::openCredentialsSheet,
-                    onOpenSettings = viewModel::openSettingsSheet
+                    onOpenSettings = viewModel::openSettingsSheet,
+                    onJumpToHistoryFilter = viewModel::openHistoryWithFilter
                 )
             },
             bottomBar = {
-                ThumbControlDock(
-                    uiState = uiState,
-                    onInputTextChanged = viewModel::onInputTextChanged,
-                    onAddUrls = viewModel::addDetectedUrlsToQueue,
-                    onImportFile = {
-                        importDocumentLauncher.launch(
-                            arrayOf(
-                                "text/plain",
-                                "text/csv",
-                                "text/comma-separated-values",
-                                "application/csv"
-                            )
-                        )
-                    },
-                    onExportResults = viewModel::openExportSheet,
-                    onOpenSettings = viewModel::openSettingsSheet,
-                    onStartBatch = startBatchWithNotificationCheck,
-                    onPauseBatch = viewModel::pauseBatch,
-                    onResumeBatch = startBatchWithNotificationCheck,
-                    onCancelBatch = viewModel::cancelBatch,
-                    onRetryFailed = viewModel::retryFailed
+                BottomModeSwitcher(
+                    activeTab = uiState.activeTab,
+                    pendingCount = uiState.queuedCount + uiState.workingCount,
+                    totalHistoryCount = uiState.totalCount,
+                    isWorking = uiState.isBatchActive || uiState.workingCount > 0,
+                    onSelectTab = viewModel::selectTab
                 )
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .imePadding()
             ) {
                 AnimatedContent(
-                    targetState = uiState.totalCount == 0,
+                    targetState = uiState.activeTab,
                     transitionSpec = {
                         fadeIn(
                             animationSpec = spring(
@@ -255,79 +254,52 @@ fun WaybackBatchScreen(
                             )
                         ) togetherWith fadeOut()
                     },
-                    label = "queue_content_state",
-                    modifier = Modifier.weight(1f)
-                ) { isEmpty ->
-                    if (isEmpty) {
-                        EmptyQueueState(
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            QueueFilterStrip(
-                                selectedFilter = uiState.selectedFilter,
-                                archivedCount = uiState.archivedCount,
-                                onSelectFilter = viewModel::onFilterSelected,
-                                onClearCompleted = viewModel::clearCompleted
-                            )
-
-                            if (uiState.filteredItems.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "No ${uiState.selectedFilter.label.lowercase()} URLs in queue.",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = ext.textMuted
-                                    )
-                                }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("archive_queue_list"),
-                                    contentPadding = PaddingValues(
-                                        start = 16.dp,
-                                        end = 16.dp,
-                                        top = 6.dp,
-                                        bottom = 16.dp
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(
-                                        items = uiState.filteredItems,
-                                        key = { it.id }
-                                    ) { item ->
-                                        ArchiveQueueCard(
-                                            item = item,
-                                            onCopySnapshot = { snapshotUrl ->
-                                                copyToClipboard(context, snapshotUrl)
-                                                viewModel.notifyMessage(
-                                                    "Snapshot link copied to clipboard",
-                                                    isSuccess = true
-                                                )
-                                            },
-                                            onOpenSnapshot = { snapshotUrl ->
-                                                val opened = openExternalUrl(context, snapshotUrl)
-                                                if (!opened) {
-                                                    viewModel.notifyMessage("No browser found to open link.")
-                                                }
-                                            },
-                                            onRetryItem = viewModel::retrySingleItem,
-                                            onRemoveItem = viewModel::removeItem,
-                                            modifier = Modifier.animateItem(
-                                                placementSpec = spring(
-                                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow
-                                                )
-                                            )
+                    label = "primary_tab_content"
+                ) { tab ->
+                    when (tab) {
+                        AppTab.ARCHIVE -> {
+                            ArchiveWorkspaceView(
+                                uiState = uiState,
+                                onCopySnapshot = handleCopySnapshot,
+                                onOpenSnapshot = handleOpenSnapshot,
+                                onRetryItem = viewModel::retrySingleItem,
+                                onRemoveItem = viewModel::removeItem,
+                                onInputTextChanged = viewModel::onInputTextChanged,
+                                onAddUrls = viewModel::addDetectedUrlsToQueue,
+                                onImportFile = {
+                                    importDocumentLauncher.launch(
+                                        arrayOf(
+                                            "text/plain",
+                                            "text/csv",
+                                            "text/comma-separated-values",
+                                            "application/csv",
+                                            "application/octet-stream"
                                         )
-                                    }
-                                }
-                            }
+                                    )
+                                },
+                                onOpenSettings = viewModel::openSettingsSheet,
+                                onStartBatch = startBatchWithNotificationCheck,
+                                onPauseBatch = viewModel::pauseBatch,
+                                onResumeBatch = startBatchWithNotificationCheck,
+                                onCancelBatch = viewModel::cancelBatch,
+                                onRetryFailed = viewModel::retryFailed
+                            )
+                        }
+
+                        AppTab.HISTORY -> {
+                            HistoryView(
+                                uiState = uiState,
+                                onSelectFilter = viewModel::onHistoryFilterSelected,
+                                onSearchChanged = viewModel::onHistorySearchChanged,
+                                onCopySnapshot = handleCopySnapshot,
+                                onOpenSnapshot = handleOpenSnapshot,
+                                onRetryItem = viewModel::retrySingleItem,
+                                onRemoveItem = viewModel::removeItem,
+                                onRetryAllFailed = viewModel::retryFailed,
+                                onExportResults = viewModel::openExportSheet,
+                                onClearCompleted = viewModel::clearCompleted,
+                                onRequestClearAll = viewModel::requestClearAllHistory
+                            )
                         }
                     }
                 }
@@ -335,7 +307,6 @@ fun WaybackBatchScreen(
         }
     }
 
-    // Credentials Setup / Management Bottom Sheet
     if (uiState.showCredentialsSheet) {
         CredentialsBottomSheet(
             currentCredentials = uiState.credentials,
@@ -344,24 +315,21 @@ fun WaybackBatchScreen(
             onVerify = viewModel::verifyCredentials,
             onSave = viewModel::saveCredentials,
             onClear = viewModel::clearCredentials,
-            onOpenS3Portal = {
-                openExternalUrl(context, ARCHIVE_S3_PORTAL_URL)
-            }
+            onOpenS3Portal = { openExternalUrl(context, ARCHIVE_S3_PORTAL_URL) }
         )
     }
 
-    // SPN2 Engine Options & Cooldown Slider Bottom Sheet
     if (uiState.showSettingsSheet) {
         SettingsBottomSheet(
             settings = uiState.settings,
             onDismiss = viewModel::dismissSettingsSheet,
             onCooldownChanged = viewModel::setCooldownSeconds,
+            onStripTrackingParamsChanged = viewModel::setStripTrackingParams,
             onCaptureOutlinksChanged = viewModel::setCaptureOutlinks,
             onSkipFirstArchiveChanged = viewModel::setSkipFirstArchive
         )
     }
 
-    // Export Format Bottom Sheet (.csv / .txt)
     if (uiState.showExportSheet) {
         ExportFormatSheet(
             totalCount = uiState.totalCount,
@@ -377,110 +345,153 @@ fun WaybackBatchScreen(
             }
         )
     }
+
+    if (uiState.showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissClearAllHistory,
+            containerColor = ext.surfaceObsidian,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text(
+                    text = "Clear all history?",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            text = {
+                Text(
+                    text = "This cancels any active batch and removes all ${uiState.totalCount} records from local history. Export first if you want a backup.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = viewModel::confirmClearAllHistory,
+                    modifier = Modifier.testTag("confirm_clear_history_button")
+                ) {
+                    Text(
+                        text = "Clear All",
+                        color = ext.coralError
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissClearAllHistory) {
+                    Text(
+                        text = "Cancel",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun QueueFilterStrip(
-    selectedFilter: QueueFilter,
-    archivedCount: Int,
-    onSelectFilter: (QueueFilter) -> Unit,
-    onClearCompleted: () -> Unit
+private fun ArchiveWorkspaceView(
+    uiState: MainUiState,
+    onCopySnapshot: (String) -> Unit,
+    onOpenSnapshot: (String) -> Unit,
+    onRetryItem: (Long) -> Unit,
+    onRemoveItem: (Long) -> Unit,
+    onInputTextChanged: (String) -> Unit,
+    onAddUrls: () -> Unit,
+    onImportFile: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onStartBatch: () -> Unit,
+    onPauseBatch: () -> Unit,
+    onResumeBatch: () -> Unit,
+    onCancelBatch: () -> Unit,
+    onRetryFailed: () -> Unit
 ) {
-    val ext = WaybackTheme.extendedColors
-    val haptics = LocalHapticFeedback.current
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Upper feed: active/queued items or sleek AMOLED empty state
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
-            items(QueueFilter.entries) { filter ->
-                val isSelected = filter == selectedFilter
-                Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectFilter(filter)
-                    },
+            if (uiState.activeQueueItems.isEmpty()) {
+                EmptyQueueState(
+                    hasHistoryItems = uiState.totalCount > 0,
+                    archivedCount = uiState.archivedCount,
+                    failedCount = uiState.failedCount,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LazyColumn(
                     modifier = Modifier
-                        .height(38.dp)
-                        .testTag("filter_${filter.name.lowercase()}"),
-                    shape = CircleShape,
-                    color = if (isSelected) ext.cyanContainer else ext.surfaceObsidian,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isSelected) ext.cyanAccent.copy(alpha = 0.65f) else ext.hairlineBorder
-                    )
+                        .fillMaxSize()
+                        .testTag("archive_queue_list"),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = 12.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    items(
+                        items = uiState.activeQueueItems,
+                        key = { it.id }
+                    ) { item ->
+                        ArchiveQueueCard(
+                            item = item,
+                            onCopySnapshot = onCopySnapshot,
+                            onOpenSnapshot = onOpenSnapshot,
+                            onRetryItem = onRetryItem,
+                            onRemoveItem = onRemoveItem,
+                            modifier = Modifier.animateItem(
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
                         )
                     }
                 }
             }
         }
 
-        if (archivedCount > 0) {
-            Surface(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClearCompleted()
-                },
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .height(38.dp)
-                    .testTag("clear_done_button"),
-                shape = CircleShape,
-                color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = stringResource(R.string.clear_completed_action),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.clear_completed_action),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
+        // Thumb-friendly bottom control dock (anchored in lower 65% reachability zone)
+        ThumbControlDock(
+            uiState = uiState,
+            onInputTextChanged = onInputTextChanged,
+            onAddUrls = onAddUrls,
+            onImportFile = onImportFile,
+            onOpenSettings = onOpenSettings,
+            onStartBatch = onStartBatch,
+            onPauseBatch = onPauseBatch,
+            onResumeBatch = onResumeBatch,
+            onCancelBatch = onCancelBatch,
+            onRetryFailed = onRetryFailed
+        )
     }
 }
 
 @Composable
-private fun EmptyQueueState(modifier: Modifier = Modifier) {
+private fun EmptyQueueState(
+    hasHistoryItems: Boolean,
+    archivedCount: Int,
+    failedCount: Int,
+    modifier: Modifier = Modifier
+) {
     val ext = WaybackTheme.extendedColors
 
     Column(
         modifier = modifier
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(176.dp),
+                .height(152.dp),
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.background,
             border = BorderStroke(1.dp, ext.hairlineBorder)
@@ -488,7 +499,7 @@ private fun EmptyQueueState(modifier: Modifier = Modifier) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Image(
                     painter = painterResource(id = R.drawable.img_archive_vault_1795825104661),
-                    contentDescription = "Wayback archive vault visual",
+                    contentDescription = "Wayback archive vault artwork",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
@@ -501,7 +512,7 @@ private fun EmptyQueueState(modifier: Modifier = Modifier) {
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.65f)
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
                                 )
                             )
                         )
@@ -509,10 +520,10 @@ private fun EmptyQueueState(modifier: Modifier = Modifier) {
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = stringResource(R.string.empty_queue_title),
+            text = if (hasHistoryItems) "Queue Clear" else stringResource(R.string.empty_queue_title),
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
@@ -521,7 +532,11 @@ private fun EmptyQueueState(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = stringResource(R.string.empty_queue_body),
+            text = if (hasHistoryItems) {
+                "$archivedCount saved and $failedCount failed in History. Paste new URLs below to start another batch."
+            } else {
+                stringResource(R.string.empty_queue_body)
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

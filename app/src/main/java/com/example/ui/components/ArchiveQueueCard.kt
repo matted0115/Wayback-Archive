@@ -16,17 +16,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,10 +41,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -63,6 +58,9 @@ import com.example.data.local.ArchiveItemEntity
 import com.example.data.model.ArchiveStatus
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WaybackTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ArchiveQueueCard(
@@ -71,6 +69,7 @@ fun ArchiveQueueCard(
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
+    showTimestamp: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
@@ -78,9 +77,13 @@ fun ArchiveQueueCard(
 
     val cardBorderColor = when (item.status) {
         ArchiveStatus.SUBMITTING, ArchiveStatus.PROCESSING -> ext.cyanAccent.copy(alpha = 0.55f)
-        ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.30f)
-        ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.38f)
+        ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.28f)
+        ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.36f)
         ArchiveStatus.QUEUED -> ext.hairlineBorder
+    }
+
+    val formattedTime = remember(item.updatedAt) {
+        SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()).format(Date(item.updatedAt))
     }
 
     Surface(
@@ -92,20 +95,32 @@ fun ArchiveQueueCard(
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top row: animated status pill + remove/retry action
+            // Top row: status pill + timestamp + clean action buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusPill(status = item.status)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatusPill(status = item.status)
+                    if (showTimestamp) {
+                        Text(
+                            text = formattedTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textMuted
+                        )
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (item.status == ArchiveStatus.FAILED) {
                         IconButton(
@@ -114,7 +129,7 @@ fun ArchiveQueueCard(
                                 onRetryItem(item.id)
                             },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("retry_item_${item.id}")
                         ) {
                             Icon(
@@ -133,7 +148,7 @@ fun ArchiveQueueCard(
                                 onCopySnapshot(item.snapshotUrl)
                             },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("copy_snapshot_${item.id}")
                         ) {
                             Icon(
@@ -150,7 +165,7 @@ fun ArchiveQueueCard(
                                 onOpenSnapshot(item.snapshotUrl)
                             },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("open_snapshot_${item.id}")
                         ) {
                             Icon(
@@ -169,7 +184,7 @@ fun ArchiveQueueCard(
                                 onRemoveItem(item.id)
                             },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("remove_item_${item.id}")
                         ) {
                             Icon(
@@ -194,12 +209,12 @@ fun ArchiveQueueCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Snapshot link preview when archived
+            // Snapshot link preview when successful
             AnimatedVisibility(visible = item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ext.emeraldContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.25f))
+                    color = ext.emeraldContainer.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.24f))
                 ) {
                     Text(
                         text = item.snapshotUrl.orEmpty(),
@@ -296,7 +311,7 @@ private fun StatusPill(status: ArchiveStatus) {
                 isAnimated = true
             )
             ArchiveStatus.ARCHIVED -> PillVisuals(
-                label = "Archived",
+                label = "Successful",
                 accent = ext.emeraldAccent,
                 container = ext.emeraldContainer,
                 icon = Icons.Rounded.CheckCircle,

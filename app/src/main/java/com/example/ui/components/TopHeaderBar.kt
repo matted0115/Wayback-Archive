@@ -57,6 +57,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.AppTab
+import com.example.ui.HistoryFilter
 import com.example.ui.MainUiState
 import com.example.ui.theme.WaybackTheme
 import com.example.worker.BatchArchiveWorker
@@ -66,6 +68,7 @@ fun TopHeaderBar(
     uiState: MainUiState,
     onOpenCredentials: () -> Unit,
     onOpenSettings: () -> Unit,
+    onJumpToHistoryFilter: (HistoryFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
@@ -77,25 +80,39 @@ fun TopHeaderBar(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(top = 18.dp, bottom = 10.dp)
+            .padding(top = 16.dp, bottom = 8.dp)
     ) {
-        // One UI 7 expressive top header row
+        // Expressive One UI 7 minimal top bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                AnimatedContent(
+                    targetState = uiState.activeTab,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    label = "header_title"
+                ) { tab ->
+                    Text(
+                        text = if (tab == AppTab.ARCHIVE) {
+                            stringResource(R.string.app_name)
+                        } else {
+                            stringResource(R.string.tab_history)
+                        },
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stringResource(R.string.header_subtitle),
+                    text = if (uiState.activeTab == AppTab.ARCHIVE) {
+                        stringResource(R.string.header_subtitle)
+                    } else {
+                        "${uiState.totalCount} total · ${uiState.archivedCount} saved · ${uiState.failedCount} failed"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -103,13 +120,12 @@ fun TopHeaderBar(
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Dedicated API Credentials button (48dp touch target)
                 Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -132,7 +148,7 @@ fun TopHeaderBar(
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -146,22 +162,17 @@ fun TopHeaderBar(
                         Icon(
                             imageVector = Icons.Rounded.Key,
                             contentDescription = stringResource(R.string.credentials_button_desc),
-                            tint = if (uiState.credentials.isConfigured) {
-                                ext.cyanAccent
-                            } else {
-                                ext.amberAccent
-                            },
+                            tint = if (uiState.credentials.isConfigured) ext.cyanAccent else ext.amberAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (uiState.credentials.isConfigured) "S3 Keys" else "Set Keys",
+                            text = if (uiState.credentials.isConfigured) "Keys" else "Set Keys",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
 
-                // Engine settings icon button (48dp x 48dp touch target)
                 Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -172,7 +183,14 @@ fun TopHeaderBar(
                         .testTag("engine_settings_button"),
                     shape = RoundedCornerShape(14.dp),
                     color = ext.surfaceObsidian,
-                    border = BorderStroke(1.dp, ext.hairlineBorder)
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (uiState.settings.stripTrackingParams) {
+                            ext.cyanAccent.copy(alpha = 0.45f)
+                        } else {
+                            ext.hairlineBorder
+                        }
+                    )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -186,7 +204,7 @@ fun TopHeaderBar(
             }
         }
 
-        // Missing credentials alert strip
+        // Missing credentials strip
         AnimatedVisibility(
             visible = !uiState.credentials.isConfigured,
             enter = fadeIn() + expandVertically(
@@ -200,7 +218,7 @@ fun TopHeaderBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp)
+                    .padding(top = 10.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -212,7 +230,7 @@ fun TopHeaderBar(
                 border = BorderStroke(1.dp, ext.amberAccent.copy(alpha = 0.45f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -232,9 +250,9 @@ fun TopHeaderBar(
             }
         }
 
-        // Live telemetry card when queue has items
+        // Compact live telemetry strip on Archive tab whenever queue/history has items
         AnimatedVisibility(
-            visible = uiState.totalCount > 0,
+            visible = uiState.activeTab == AppTab.ARCHIVE && uiState.totalCount > 0,
             enter = fadeIn() + expandVertically(
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioLowBouncy,
@@ -243,8 +261,9 @@ fun TopHeaderBar(
             ),
             exit = fadeOut() + shrinkVertically()
         ) {
-            BatchTelemetryCard(
+            BatchProgressSummaryCard(
                 uiState = uiState,
+                onJumpToHistoryFilter = onJumpToHistoryFilter,
                 modifier = Modifier.padding(top = 12.dp)
             )
         }
@@ -252,11 +271,13 @@ fun TopHeaderBar(
 }
 
 @Composable
-private fun BatchTelemetryCard(
+private fun BatchProgressSummaryCard(
     uiState: MainUiState,
+    onJumpToHistoryFilter: (HistoryFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
     val animatedProgress by animateFloatAsState(
         targetValue = uiState.progressFraction,
         animationSpec = spring(
@@ -284,7 +305,7 @@ private fun BatchTelemetryCard(
         border = BorderStroke(1.dp, ext.hairlineBorder)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -319,23 +340,17 @@ private fun BatchTelemetryCard(
                             uiState.workStatus.statusDetail
                         uiState.workStatus.isEnqueued -> "Waiting for network…"
                         uiState.settings.isPaused && uiState.hasPendingWork -> "Paused · Ready to resume"
-                        uiState.totalCount > 0 && !uiState.hasPendingWork -> "All items processed"
-                        else -> "Queue armed · ${uiState.settings.cooldownSeconds}s cooldown"
+                        uiState.totalCount > 0 && !uiState.hasPendingWork -> "All items completed"
+                        else -> "${uiState.queuedCount} queued · ${uiState.settings.cooldownSeconds}s delay"
                     }
 
-                    AnimatedContent(
-                        targetState = statusText,
-                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                        label = "telemetry_status"
-                    ) { label ->
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isRateLimited) ext.amberAccent else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isRateLimited) ext.amberAccent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -348,11 +363,10 @@ private fun BatchTelemetryCard(
                 )
             }
 
-            // Luminous cyan-to-emerald animated progress track
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(5.dp)
                     .clip(CircleShape)
                     .background(ext.surfaceElevated)
             ) {
@@ -369,25 +383,46 @@ private fun BatchTelemetryCard(
                 )
             }
 
-            // Compact stat counters
+            // Tappable quick-jump status pills straight into History filters
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                StatChip(
+                QuickStatLink(
+                    label = "Working",
+                    count = uiState.workingCount,
+                    accent = if (uiState.workingCount > 0) ext.cyanAccent else ext.textMuted,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onJumpToHistoryFilter(HistoryFilter.WORKING)
+                    }
+                )
+                QuickStatLink(
                     label = "Queued",
-                    count = uiState.queuedCount + uiState.inFlightCount,
-                    accent = ext.cyanAccent
+                    count = uiState.queuedCount,
+                    accent = if (uiState.queuedCount > 0) ext.queuedSlate else ext.textMuted,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onJumpToHistoryFilter(HistoryFilter.QUEUED)
+                    }
                 )
-                StatChip(
-                    label = "Archived",
+                QuickStatLink(
+                    label = "Saved",
                     count = uiState.archivedCount,
-                    accent = ext.emeraldAccent
+                    accent = if (uiState.archivedCount > 0) ext.emeraldAccent else ext.textMuted,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onJumpToHistoryFilter(HistoryFilter.SUCCESSFUL)
+                    }
                 )
-                StatChip(
+                QuickStatLink(
                     label = "Failed",
                     count = uiState.failedCount,
-                    accent = if (uiState.failedCount > 0) ext.coralError else ext.textMuted
+                    accent = if (uiState.failedCount > 0) ext.coralError else ext.textMuted,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onJumpToHistoryFilter(HistoryFilter.FAILED)
+                    }
                 )
             }
         }
@@ -395,14 +430,19 @@ private fun BatchTelemetryCard(
 }
 
 @Composable
-private fun StatChip(
+private fun QuickStatLink(
     label: String,
     count: Int,
-    accent: Color
+    accent: Color,
+    onClick: () -> Unit
 ) {
     Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             text = count.toString(),

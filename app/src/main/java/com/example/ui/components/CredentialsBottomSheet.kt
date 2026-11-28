@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -82,6 +84,7 @@ fun CredentialsBottomSheet(
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var accessKey by rememberSaveable(currentCredentials.accessKey) {
@@ -110,7 +113,6 @@ fun CredentialsBottomSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -148,7 +150,6 @@ fun CredentialsBottomSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Clickable helper note referencing archive.org/account/s3.php
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -169,7 +170,7 @@ fun CredentialsBottomSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Need S3 API keys?",
+                            text = "Generate or view S3 API keys",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -188,7 +189,6 @@ fun CredentialsBottomSheet(
                 }
             }
 
-            // Access Key Field
             OutlinedTextField(
                 value = accessKey,
                 onValueChange = { accessKey = it },
@@ -205,6 +205,24 @@ fun CredentialsBottomSheet(
                     imeAction = ImeAction.Next,
                     autoCorrectEnabled = false
                 ),
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { pasted ->
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                accessKey = pasted
+                            }
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = stringResource(R.string.paste_desc),
+                            tint = ext.cyanAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                },
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.background,
@@ -215,7 +233,6 @@ fun CredentialsBottomSheet(
                 )
             )
 
-            // Secret Key Field
             OutlinedTextField(
                 value = secretKey,
                 onValueChange = { secretKey = it },
@@ -238,15 +255,33 @@ fun CredentialsBottomSheet(
                     autoCorrectEnabled = false
                 ),
                 trailingIcon = {
-                    IconButton(
-                        onClick = { showSecret = !showSecret },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (showSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (showSecret) "Hide secret key" else "Reveal secret key",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { pasted ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    secretKey = pasted
+                                }
+                            },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = stringResource(R.string.paste_desc),
+                                tint = ext.cyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { showSecret = !showSecret },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showSecret) "Hide secret key" else "Reveal secret key",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -259,7 +294,6 @@ fun CredentialsBottomSheet(
                 )
             )
 
-            // Verification status banner
             AnimatedVisibility(
                 visible = verificationState !is KeyVerificationState.Idle,
                 enter = fadeIn() + expandVertically(),
@@ -353,7 +387,6 @@ fun CredentialsBottomSheet(
                 }
             }
 
-            // Action row: Verify Keys + Clear
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -418,7 +451,6 @@ fun CredentialsBottomSheet(
                 }
             }
 
-            // Primary Save button
             Button(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
