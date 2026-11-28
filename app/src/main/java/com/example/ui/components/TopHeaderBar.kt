@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -286,7 +287,7 @@ private fun BatchProgressSummaryCard(
         label = "batch_progress"
     )
 
-    // Smooth UI-only countdown when visible in foreground (zero background wakeups)
+    // Smooth foreground-only countdown (zero background battery wakeups)
     var liveRemainingSeconds by remember(uiState.workStatus.cooldownUntilMs) {
         mutableIntStateOf(
             ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis()) / 1000L)
@@ -305,6 +306,30 @@ private fun BatchProgressSummaryCard(
         }
     }
 
+    // Smooth foreground-only elapsed timer while capturing on Wayback
+    var liveElapsedSeconds by remember(uiState.workStatus.processingStartedMs) {
+        mutableIntStateOf(
+            if (uiState.workStatus.processingStartedMs > 0L) {
+                ((System.currentTimeMillis() - uiState.workStatus.processingStartedMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+            } else {
+                0
+            }
+        )
+    }
+    LaunchedEffect(uiState.workStatus.processingStartedMs, uiState.workStatus.phase, uiState.isBatchActive) {
+        while (uiState.isBatchActive &&
+            uiState.workStatus.phase == BatchArchiveWorker.PHASE_PROCESSING &&
+            uiState.workStatus.processingStartedMs > 0L
+        ) {
+            liveElapsedSeconds = ((System.currentTimeMillis() - uiState.workStatus.processingStartedMs) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+            delay(1_000L)
+        }
+    }
+
     val pulseTransition = rememberInfiniteTransition(label = "live_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
         initialValue = 0.35f,
@@ -316,14 +341,26 @@ private fun BatchProgressSummaryCard(
         label = "pulse_alpha"
     )
 
-    val isRateLimited = uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED
-    val isCooldown = uiState.workStatus.phase == BatchArchiveWorker.PHASE_COOLDOWN
+    val phase = uiState.workStatus.phase
+    val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
+        phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
+        phase == BatchArchiveWorker.PHASE_RETRYING
 
     val statusText = when {
-        uiState.workStatus.isRunning && isRateLimited && liveRemainingSeconds > 0 ->
-            "429 Backoff · ${liveRemainingSeconds}s"
-        uiState.workStatus.isRunning && isCooldown && liveRemainingSeconds > 0 ->
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
+            "Rate limit backoff · ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
+            "SPN2 slots busy · waiting ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RETRYING && liveRemainingSeconds > 0 ->
+            "Auto-retry in ${liveRemainingSeconds}s · #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
             "Cooldown ${liveRemainingSeconds}s · Next #${uiState.workStatus.currentIndex}/${uiState.totalCount}"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
+            val embeds = uiState.workStatus.embedsCaptured
+            val resPart = if (embeds > 0) " · $embeds res" else ""
+            val elapsedPart = if (liveElapsedSeconds > 0) " · ${liveElapsedSeconds}s" else ""
+            "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
+        }
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
         uiState.workStatus.isEnqueued -> "Waiting for network…"
@@ -336,11 +373,18 @@ private fun BatchProgressSummaryCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = ext.surfaceObsidian,
-        border = BorderStroke(1.dp, ext.hairlineBorder)
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isWarningPhase && uiState.isBatchActive) {
+                ext.amberAccent.copy(alpha = 0.4f)
+            } else {
+                ext.hairlineBorder
+            }
+        )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -353,7 +397,7 @@ private fun BatchProgressSummaryCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     val indicatorColor = when {
-                        isRateLimited -> ext.amberAccent
+                        isWarningPhase && uiState.isBatchActive -> ext.amberAccent
                         uiState.isBatchActive -> ext.cyanAccent
                         uiState.settings.isPaused && uiState.hasPendingWork -> ext.amberAccent
                         uiState.totalCount > 0 && !uiState.hasPendingWork -> ext.emeraldAccent
@@ -371,7 +415,11 @@ private fun BatchProgressSummaryCard(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isRateLimited) ext.amberAccent else MaterialTheme.colorScheme.onSurface,
+                        color = if (isWarningPhase && uiState.isBatchActive) {
+                            ext.amberAccent
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -461,9 +509,10 @@ private fun QuickStatLink(
 ) {
     Row(
         modifier = Modifier
+            .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {

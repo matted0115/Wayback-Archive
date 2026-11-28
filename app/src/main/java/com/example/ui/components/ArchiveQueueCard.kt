@@ -16,13 +16,19 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,8 +47,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,6 +69,8 @@ import com.example.data.local.ArchiveItemEntity
 import com.example.data.model.ArchiveStatus
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WaybackTheme
+import com.example.worker.BatchWorkStatus
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +85,7 @@ fun ArchiveQueueCard(
     onOpenSnapshot: (String) -> Unit,
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
+    activeWorkStatus: BatchWorkStatus? = null,
     showTimestamp: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -85,6 +97,45 @@ fun ArchiveQueueCard(
         ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.28f)
         ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.36f)
         ArchiveStatus.QUEUED -> ext.hairlineBorder
+    }
+
+    val accentStripeColor = when (item.status) {
+        ArchiveStatus.SUBMITTING -> ext.cyanAccent
+        ArchiveStatus.PROCESSING -> ext.amberAccent
+        ArchiveStatus.ARCHIVED -> ext.emeraldAccent
+        ArchiveStatus.FAILED -> ext.coralError
+        ArchiveStatus.QUEUED -> ext.hairlineBorderStrong
+    }
+
+    val isLiveActiveCard = item.status == ArchiveStatus.PROCESSING &&
+        activeWorkStatus != null &&
+        activeWorkStatus.isRunning &&
+        activeWorkStatus.currentUrl == item.originalUrl
+
+    val processingStartMs = when {
+        isLiveActiveCard && (activeWorkStatus?.processingStartedMs ?: 0L) > 0L ->
+            activeWorkStatus!!.processingStartedMs
+        item.status == ArchiveStatus.PROCESSING -> item.updatedAt
+        else -> 0L
+    }
+
+    var elapsedSeconds by remember(item.id, item.status, processingStartMs) {
+        mutableIntStateOf(
+            if (item.status == ArchiveStatus.PROCESSING && processingStartMs > 0L) {
+                ((System.currentTimeMillis() - processingStartMs) / 1000L).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+        )
+    }
+
+    LaunchedEffect(item.id, item.status, processingStartMs) {
+        while (item.status == ArchiveStatus.PROCESSING && processingStartMs > 0L) {
+            elapsedSeconds = ((System.currentTimeMillis() - processingStartMs) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+            delay(1_000L)
+        }
     }
 
     val formattedTime = remember(item.updatedAt) {
@@ -104,194 +155,224 @@ fun ArchiveQueueCard(
         color = ext.surfaceObsidian,
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
         ) {
-            // Top row: #position badge + status pill + optional timestamp + compact actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Crisp 3.dp vertical status indicator bar for instant 480 DPI visual scanning
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(accentStripeColor)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 13.dp, end = 10.dp, top = 11.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Top row: #position badge + status pill + optional timestamp + 48dp accessible actions
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (position > 0) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ext.surfaceElevated,
-                            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
-                        ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (position > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ext.surfaceElevated,
+                                border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                            ) {
+                                Text(
+                                    text = "#$position/$totalCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        StatusPill(status = item.status)
+
+                        if (showTimestamp) {
                             Text(
-                                text = "#$position/$totalCount",
+                                text = formattedTime,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                color = ext.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    StatusPill(status = item.status)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        if (item.status == ArchiveStatus.FAILED) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRetryItem(item.id)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("retry_item_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = stringResource(R.string.retry_failed_action),
+                                    tint = ext.amberAccent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
 
-                    if (showTimestamp) {
+                        if (item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onCopySnapshot(item.snapshotUrl)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("copy_snapshot_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = stringResource(R.string.copy_snapshot_desc),
+                                    tint = ext.cyanAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenSnapshot(item.snapshotUrl)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("open_snapshot_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = stringResource(R.string.open_snapshot_desc),
+                                    tint = ext.emeraldAccent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        if (item.status != ArchiveStatus.SUBMITTING && item.status != ArchiveStatus.PROCESSING) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRemoveItem(item.id)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("remove_item_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.delete_item_desc),
+                                    tint = ext.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Original URL in crisp JetBrains Mono
+                Text(
+                    text = item.originalUrl,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = JetBrainsMonoFamily
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 6.dp)
+                )
+
+                // Snapshot link preview when archived
+                AnimatedVisibility(visible = item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ext.emeraldContainer.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.24f)),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
                         Text(
-                            text = formattedTime,
+                            text = item.snapshotUrl.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = ext.textMuted,
+                            color = ext.emeraldAccent,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
                         )
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                // Live SPN2 working detail with foreground elapsed timer + resource counter
+                AnimatedVisibility(
+                    visible = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
                 ) {
-                    if (item.status == ArchiveStatus.FAILED) {
-                        IconButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onRetryItem(item.id)
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("retry_item_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.retry_failed_action),
-                                tint = ext.amberAccent,
-                                modifier = Modifier.size(19.dp)
-                            )
+                    val liveLine = when (item.status) {
+                        ArchiveStatus.PROCESSING -> {
+                            val embeds = if (isLiveActiveCard) activeWorkStatus?.embedsCaptured ?: 0 else 0
+                            val resSuffix = if (embeds > 0) " · $embeds resources" else ""
+                            val timerPrefix = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "starting"
+                            val jobShort = item.jobId?.take(14).orEmpty()
+                            if (jobShort.isNotEmpty()) {
+                                "Capturing ($timerPrefix)$resSuffix · $jobShort"
+                            } else {
+                                "Capturing on Wayback ($timerPrefix)$resSuffix"
+                            }
                         }
+                        else -> "Submitting capture request to SPN2…"
                     }
-
-                    if (item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
-                        IconButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCopySnapshot(item.snapshotUrl)
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("copy_snapshot_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = stringResource(R.string.copy_snapshot_desc),
-                                tint = ext.cyanAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSnapshot(item.snapshotUrl)
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("open_snapshot_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = stringResource(R.string.open_snapshot_desc),
-                                tint = ext.emeraldAccent,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    if (item.status != ArchiveStatus.SUBMITTING && item.status != ArchiveStatus.PROCESSING) {
-                        IconButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onRemoveItem(item.id)
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("remove_item_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.delete_item_desc),
-                                tint = ext.textMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Original URL in crisp JetBrains Mono
-            Text(
-                text = item.originalUrl,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = JetBrainsMonoFamily
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            // Snapshot link preview when archived
-            AnimatedVisibility(visible = item.status == ArchiveStatus.ARCHIVED && !item.snapshotUrl.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ext.emeraldContainer.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.24f))
-                ) {
                     Text(
-                        text = item.snapshotUrl.orEmpty(),
+                        text = liveLine,
                         style = MaterialTheme.typography.labelSmall,
-                        color = ext.emeraldAccent,
+                        color = ext.cyanAccent.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(end = 6.dp)
                     )
                 }
-            }
 
-            // Live SPN2 working detail
-            AnimatedVisibility(
-                visible = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
-            ) {
-                Text(
-                    text = if (item.status == ArchiveStatus.PROCESSING && !item.jobId.isNullOrBlank()) {
-                        "Polling Wayback snapshot · ${item.jobId}"
-                    } else {
-                        "Submitting capture request to SPN2…"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ext.cyanAccent.copy(alpha = 0.9f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Exact SPN2 error reason when failed
-            AnimatedVisibility(visible = item.status == ArchiveStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ext.coralErrorContainer.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.3f))
-                ) {
-                    Text(
-                        text = item.errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.coralError,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
+                // Exact SPN2 error reason when failed
+                AnimatedVisibility(visible = item.status == ArchiveStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ext.coralErrorContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.3f)),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = item.errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.coralError,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }
@@ -339,7 +420,7 @@ private fun StatusPill(status: ArchiveStatus) {
                 isAnimated = true
             )
             ArchiveStatus.PROCESSING -> PillVisuals(
-                label = "Processing",
+                label = "Capturing",
                 accent = ext.amberAccent,
                 container = ext.amberContainer,
                 icon = Icons.Rounded.HourglassTop,

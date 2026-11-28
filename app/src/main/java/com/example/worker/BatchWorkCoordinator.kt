@@ -18,6 +18,8 @@ data class BatchWorkStatus(
     val currentUrl: String = "",
     val currentIndex: Int = 0,
     val cooldownUntilMs: Long = 0L,
+    val processingStartedMs: Long = 0L,
+    val embedsCaptured: Int = 0,
     val statusDetail: String = "",
     val lastError: String? = null
 )
@@ -42,6 +44,8 @@ class BatchWorkCoordinator(context: Context) {
                     currentUrl = progress.getString(BatchArchiveWorker.KEY_CURRENT_URL).orEmpty(),
                     currentIndex = progress.getInt(BatchArchiveWorker.KEY_CURRENT_INDEX, 0),
                     cooldownUntilMs = progress.getLong(BatchArchiveWorker.KEY_COOLDOWN_UNTIL_MS, 0L),
+                    processingStartedMs = progress.getLong(BatchArchiveWorker.KEY_PROCESSING_STARTED_MS, 0L),
+                    embedsCaptured = progress.getInt(BatchArchiveWorker.KEY_EMBEDS_CAPTURED, 0),
                     statusDetail = progress.getString(BatchArchiveWorker.KEY_STATUS_DETAIL).orEmpty()
                 )
 
@@ -77,9 +81,11 @@ class BatchWorkCoordinator(context: Context) {
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
+        // Use KEEP so tapping Start/Retry while a worker is already running never cancels
+        // an in-flight SPN2 job or spawns duplicate concurrent sessions.
         workManager.enqueueUniqueWork(
             BatchArchiveWorker.UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.KEEP,
             request
         )
     }

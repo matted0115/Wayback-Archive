@@ -86,6 +86,10 @@ class ArchiveRepository(
         )
     }
 
+    suspend fun preserveJobAndRequeue(id: Long) {
+        dao.preserveJobAndRequeue(id)
+    }
+
     suspend fun resetItemToQueued(id: Long) {
         dao.updateProgress(
             id = id,

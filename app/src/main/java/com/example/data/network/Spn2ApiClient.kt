@@ -6,10 +6,15 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
@@ -22,6 +27,12 @@ data class Spn2SubmitResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class Spn2Counters(
+    @Json(name = "embeds") val embeds: Int? = null,
+    @Json(name = "outlinks") val outlinks: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class Spn2StatusResponse(
     @Json(name = "status") val status: String? = null,
     @Json(name = "job_id") val jobId: String? = null,
@@ -29,7 +40,9 @@ data class Spn2StatusResponse(
     @Json(name = "timestamp") val timestamp: String? = null,
     @Json(name = "status_ext") val statusExt: String? = null,
     @Json(name = "message") val message: String? = null,
-    @Json(name = "exception") val exception: String? = null
+    @Json(name = "exception") val exception: String? = null,
+    @Json(name = "http_status") val httpStatus: Int? = null,
+    @Json(name = "counters") val counters: Spn2Counters? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -42,18 +55,55 @@ data class Spn2UserStatusResponse(
     @Json(name = "message") val message: String? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class WaybackAvailabilityResponse(
+    @Json(name = "url") val url: String? = null,
+    @Json(name = "archived_snapshots") val archivedSnapshots: WaybackArchivedSnapshots? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class WaybackArchivedSnapshots(
+    @Json(name = "closest") val closest: WaybackClosestSnapshot? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class WaybackClosestSnapshot(
+    @Json(name = "status") val status: String? = null,
+    @Json(name = "available") val available: Boolean? = null,
+    @Json(name = "url") val url: String? = null,
+    @Json(name = "timestamp") val timestamp: String? = null
+)
+
+data class Spn2UserSlotStatus(
+    val available: Int?,
+    val processing: Int?,
+    val dailyCaptures: Int?,
+    val dailyCapturesLimit: Int?
+)
+
+data class Spn2AvailabilitySnapshot(
+    val snapshotUrl: String,
+    val timestamp: String
+)
+
 sealed interface Spn2SubmitResult {
     data class Accepted(val jobId: String) : Spn2SubmitResult
+    data class AlreadyCapturedRecently(val message: String) : Spn2SubmitResult
+    data class SessionLimitReached(val message: String) : Spn2SubmitResult
+    data class DailyLimitReached(val message: String) : Spn2SubmitResult
     data class RateLimited(val retryAfterSeconds: Int?, val message: String) : Spn2SubmitResult
     data class AuthError(val message: String) : Spn2SubmitResult
-    data class Failed(val message: String, val isTransient: Boolean = false) : Spn2SubmitResult
+    data class TransientFailure(val message: String) : Spn2SubmitResult
+    data class PermanentFailure(val message: String) : Spn2SubmitResult
 }
 
 sealed interface Spn2PollResult {
-    data object Pending : Spn2PollResult
+    data class Pending(val embedsCount: Int = 0, val outlinksCount: Int = 0) : Spn2PollResult
     data class Success(val snapshotUrl: String, val timestamp: String) : Spn2PollResult
     data class RateLimited(val retryAfterSeconds: Int?) : Spn2PollResult
-    data class Error(val message: String) : Spn2PollResult
+    data class TransientFailure(val message: String) : Spn2PollResult
+    data class RetryableJobError(val message: String) : Spn2PollResult
+    data class PermanentError(val message: String) : Spn2PollResult
 }
 
 sealed interface CredentialsVerifyResult {
@@ -64,9 +114,9 @@ sealed interface CredentialsVerifyResult {
 class Spn2ApiClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -74,6 +124,7 @@ class Spn2ApiClient {
     private val submitAdapter = moshi.adapter(Spn2SubmitResponse::class.java)
     private val statusAdapter = moshi.adapter(Spn2StatusResponse::class.java)
     private val userStatusAdapter = moshi.adapter(Spn2UserStatusResponse::class.java)
+    private val availabilityAdapter = moshi.adapter(WaybackAvailabilityResponse::class.java)
 
     suspend fun verifyCredentials(credentials: S3Credentials): CredentialsVerifyResult =
         withContext(Dispatchers.IO) {
@@ -91,8 +142,10 @@ class Spn2ApiClient {
             val request = Request.Builder()
                 .url(SPN2_USER_STATUS_URL)
                 .get()
+                .cacheControl(CacheControl.FORCE_NETWORK)
                 .header(HEADER_AUTHORIZATION, credentials.toAuthorizationHeader())
                 .header(HEADER_ACCEPT, MIME_JSON)
+                .header(HEADER_CACHE_CONTROL, NO_CACHE_VALUE)
                 .header(HEADER_USER_AGENT, USER_AGENT)
                 .build()
 
@@ -108,10 +161,18 @@ class Spn2ApiClient {
                                 )
                             } else {
                                 val slots = parsed?.available
-                                val summary = if (slots != null) {
-                                    "Connected to SPN2 · $slots concurrent slots available"
+                                val dailyLeft = if (parsed?.dailyCaptures != null && parsed.dailyCapturesLimit != null) {
+                                    (parsed.dailyCapturesLimit - parsed.dailyCaptures).coerceAtLeast(0)
                                 } else {
-                                    "Connected to web.archive.org SPN2 API"
+                                    null
+                                }
+                                val summary = when {
+                                    slots != null && dailyLeft != null ->
+                                        "Connected · $slots active slots · $dailyLeft daily captures left"
+                                    slots != null ->
+                                        "Connected to SPN2 · $slots concurrent slots available"
+                                    else ->
+                                        "Connected to web.archive.org SPN2 API"
                                 }
                                 CredentialsVerifyResult.Valid(summary)
                             }
@@ -134,6 +195,43 @@ class Spn2ApiClient {
             }
         }
 
+    /**
+     * Pre-flight query to inspect active concurrent SPN2 slots before submitting a new URL.
+     * Returns null on transient network issues so callers can fall back gracefully.
+     */
+    suspend fun getUserSlotStatus(credentials: S3Credentials): Spn2UserSlotStatus? =
+        withContext(Dispatchers.IO) {
+            if (!credentials.isConfigured) return@withContext null
+
+            val request = Request.Builder()
+                .url(SPN2_USER_STATUS_URL)
+                .get()
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header(HEADER_AUTHORIZATION, credentials.toAuthorizationHeader())
+                .header(HEADER_ACCEPT, MIME_JSON)
+                .header(HEADER_CACHE_CONTROL, NO_CACHE_VALUE)
+                .header(HEADER_USER_AGENT, USER_AGENT)
+                .build()
+
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext null
+                    val body = response.body?.string().orEmpty()
+                    val parsed = runCatching { userStatusAdapter.fromJson(body) }.getOrNull()
+                        ?: return@withContext null
+                    if (parsed.status.equals("error", ignoreCase = true)) return@withContext null
+                    Spn2UserSlotStatus(
+                        available = parsed.available,
+                        processing = parsed.processing,
+                        dailyCaptures = parsed.dailyCaptures,
+                        dailyCapturesLimit = parsed.dailyCapturesLimit
+                    )
+                }
+            } catch (_: IOException) {
+                null
+            }
+        }
+
     suspend fun submitUrl(
         url: String,
         credentials: S3Credentials,
@@ -147,6 +245,9 @@ class Spn2ApiClient {
         val formBuilder = FormBody.Builder()
             .add("url", url)
             .add("capture_all", "1")
+            // Official SPN2 batch optimization: avoids waiting for slow CDX indexing while
+            // still returning status="success", timestamp, and original_url once captured.
+            .add("delay_wb_availability", "1")
 
         if (captureOutlinks) {
             formBuilder.add("capture_outlinks", "1")
@@ -158,60 +259,26 @@ class Spn2ApiClient {
         val request = Request.Builder()
             .url(SPN2_SAVE_URL)
             .post(formBuilder.build())
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header(HEADER_AUTHORIZATION, credentials.toAuthorizationHeader())
             .header(HEADER_ACCEPT, MIME_JSON)
+            .header(HEADER_CACHE_CONTROL, NO_CACHE_VALUE)
             .header(HEADER_USER_AGENT, USER_AGENT)
             .build()
 
         try {
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
-                val parsed = runCatching { submitAdapter.fromJson(rawBody) }.getOrNull()
-
-                when {
-                    response.code == 429 -> {
-                        val retryAfter = response.header("Retry-After")?.trim()?.toIntOrNull()
-                        val msg = parsed?.message ?: "HTTP 429 Too Many Requests"
-                        Spn2SubmitResult.RateLimited(retryAfter, msg)
-                    }
-                    response.code == 401 || response.code == 403 -> {
-                        Spn2SubmitResult.AuthError(
-                            parsed?.message ?: "Invalid S3 credentials (HTTP ${response.code})"
-                        )
-                    }
-                    response.isSuccessful -> {
-                        val jobId = parsed?.jobId?.takeIf { it.isNotBlank() }
-                        if (jobId != null) {
-                            Spn2SubmitResult.Accepted(jobId)
-                        } else {
-                            val reason = buildErrorReason(
-                                statusExt = parsed?.statusExt,
-                                message = parsed?.message,
-                                fallback = "SPN2 did not return a job_id"
-                            )
-                            Spn2SubmitResult.Failed(reason)
-                        }
-                    }
-                    response.code in 500..599 -> {
-                        Spn2SubmitResult.Failed(
-                            message = parsed?.message ?: "SPN2 server error (HTTP ${response.code})",
-                            isTransient = true
-                        )
-                    }
-                    else -> {
-                        val reason = buildErrorReason(
-                            statusExt = parsed?.statusExt,
-                            message = parsed?.message,
-                            fallback = "Submission rejected (HTTP ${response.code})"
-                        )
-                        Spn2SubmitResult.Failed(reason)
-                    }
-                }
+                val retryAfter = response.header("Retry-After")?.trim()?.toIntOrNull()
+                parseSubmitResponse(
+                    httpCode = response.code,
+                    rawBody = rawBody,
+                    retryAfterHeader = retryAfter
+                )
             }
         } catch (e: IOException) {
-            Spn2SubmitResult.Failed(
-                message = "Network error: ${e.localizedMessage ?: "connection interrupted"}",
-                isTransient = true
+            Spn2SubmitResult.TransientFailure(
+                "Network interrupted: ${e.localizedMessage ?: "connection lost"}"
             )
         }
     }
@@ -224,63 +291,288 @@ class Spn2ApiClient {
         val request = Request.Builder()
             .url("$SPN2_STATUS_BASE_URL/$jobId")
             .get()
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header(HEADER_AUTHORIZATION, credentials.toAuthorizationHeader())
             .header(HEADER_ACCEPT, MIME_JSON)
+            .header(HEADER_CACHE_CONTROL, NO_CACHE_VALUE)
             .header(HEADER_USER_AGENT, USER_AGENT)
             .build()
 
         try {
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
-                if (response.code == 429) {
-                    val retryAfter = response.header("Retry-After")?.trim()?.toIntOrNull()
-                    return@withContext Spn2PollResult.RateLimited(retryAfter)
-                }
-                if (!response.isSuccessful) {
-                    return@withContext Spn2PollResult.Error("Status check failed (HTTP ${response.code})")
-                }
-
-                val parsed = runCatching { statusAdapter.fromJson(rawBody) }.getOrNull()
-                    ?: return@withContext Spn2PollResult.Error("Malformed SPN2 status response")
-
-                when (parsed.status?.lowercase()) {
-                    "pending" -> Spn2PollResult.Pending
-                    "success" -> {
-                        val timestamp = parsed.timestamp?.takeIf { it.isNotBlank() }
-                        val resolvedUrl = parsed.originalUrl?.takeIf { it.isNotBlank() } ?: originalUrl
-                        if (timestamp != null) {
-                            val snapshotUrl = "$WAYBACK_WEB_BASE_URL/$timestamp/$resolvedUrl"
-                            Spn2PollResult.Success(snapshotUrl = snapshotUrl, timestamp = timestamp)
-                        } else {
-                            Spn2PollResult.Success(
-                                snapshotUrl = "$WAYBACK_WEB_BASE_URL/$resolvedUrl",
-                                timestamp = ""
-                            )
-                        }
-                    }
-                    "error" -> {
-                        val reason = buildErrorReason(
-                            statusExt = parsed.statusExt,
-                            message = parsed.message ?: parsed.exception,
-                            fallback = "Capture failed on Wayback Machine"
-                        )
-                        Spn2PollResult.Error(reason)
-                    }
-                    else -> Spn2PollResult.Pending
-                }
+                val retryAfter = response.header("Retry-After")?.trim()?.toIntOrNull()
+                parsePollResponse(
+                    httpCode = response.code,
+                    rawBody = rawBody,
+                    originalUrl = originalUrl,
+                    retryAfterHeader = retryAfter
+                )
             }
         } catch (e: IOException) {
-            Spn2PollResult.Error("Polling network error: ${e.localizedMessage ?: "disconnected"}")
+            Spn2PollResult.TransientFailure(
+                "Status check interrupted: ${e.localizedMessage ?: "network hiccup"}"
+            )
         }
     }
 
-    private fun buildErrorReason(statusExt: String?, message: String?, fallback: String): String {
+    /**
+     * Checks the official Wayback Availability API to recover a fresh snapshot when
+     * SPN2 reports "same snapshot had been made recently" or when status polling times out
+     * despite the capture completing on Archive.org's servers.
+     */
+    suspend fun checkRecentWaybackSnapshot(
+        url: String,
+        minTimestampUtcMs: Long
+    ): Spn2AvailabilitySnapshot? = withContext(Dispatchers.IO) {
+        val requestUrl = WAYBACK_AVAILABILITY_URL.toHttpUrl()
+            .newBuilder()
+            .addQueryParameter("url", url)
+            .build()
+
+        val request = Request.Builder()
+            .url(requestUrl)
+            .get()
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header(HEADER_ACCEPT, MIME_JSON)
+            .header(HEADER_CACHE_CONTROL, NO_CACHE_VALUE)
+            .header(HEADER_USER_AGENT, USER_AGENT)
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body?.string().orEmpty()
+                parseAvailabilityResponse(body, minTimestampUtcMs)
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    internal fun parseSubmitResponse(
+        httpCode: Int,
+        rawBody: String,
+        retryAfterHeader: Int? = null
+    ): Spn2SubmitResult {
+        val parsed = runCatching { submitAdapter.fromJson(rawBody) }.getOrNull()
+        val ext = parsed?.statusExt?.trim().orEmpty()
+        val msg = parsed?.message?.trim().orEmpty()
+        val combinedLower = "$ext $msg".lowercase(Locale.ROOT)
+
+        if (httpCode == 429 || ext.equals("error:too-many-requests", ignoreCase = true)) {
+            return Spn2SubmitResult.RateLimited(
+                retryAfterSeconds = retryAfterHeader,
+                message = msg.ifEmpty { "HTTP 429 Too Many Requests" }
+            )
+        }
+
+        if (httpCode == 401 || httpCode == 403 ||
+            ext.contains("unauthorized", ignoreCase = true) ||
+            ext.contains("invalid-credentials", ignoreCase = true)
+        ) {
+            return Spn2SubmitResult.AuthError(
+                msg.ifEmpty { "Invalid S3 credentials (HTTP $httpCode)" }
+            )
+        }
+
+        if (ext.equals("error:user-session-limit", ignoreCase = true) ||
+            combinedLower.contains("limit of active sessions") ||
+            combinedLower.contains("user-session-limit")
+        ) {
+            return Spn2SubmitResult.SessionLimitReached(
+                msg.ifEmpty { "SPN2 concurrent session limit reached. Waiting for free slot…" }
+            )
+        }
+
+        if (ext.equals("error:daily-captures-limit", ignoreCase = true) ||
+            combinedLower.contains("daily captures")
+        ) {
+            return Spn2SubmitResult.DailyLimitReached(
+                msg.ifEmpty { "Archive.org daily capture limit reached for this S3 account." }
+            )
+        }
+
+        if (httpCode in 200..299) {
+            val jobId = parsed?.jobId?.takeIf { it.isNotBlank() }
+            if (jobId != null) {
+                return Spn2SubmitResult.Accepted(jobId)
+            }
+            if (combinedLower.contains("same snapshot") ||
+                combinedLower.contains("already been made") ||
+                combinedLower.contains("snapshot had been made")
+            ) {
+                return Spn2SubmitResult.AlreadyCapturedRecently(
+                    msg.ifEmpty { "A recent Wayback snapshot already exists for this URL." }
+                )
+            }
+            if (parsed == null) {
+                return Spn2SubmitResult.TransientFailure(
+                    "SPN2 returned an unexpected non-JSON response (HTTP $httpCode)"
+                )
+            }
+            if (isRetryableStatusExt(ext, msg)) {
+                return Spn2SubmitResult.TransientFailure(
+                    friendlyErrorReason(ext, msg, "Temporary SPN2 server error")
+                )
+            }
+            return Spn2SubmitResult.PermanentFailure(
+                friendlyErrorReason(ext, msg, "SPN2 did not return a capture job ID")
+            )
+        }
+
+        if (httpCode == 408 || httpCode in 500..599 || isRetryableStatusExt(ext, msg)) {
+            return Spn2SubmitResult.TransientFailure(
+                friendlyErrorReason(ext, msg, "SPN2 temporary server error (HTTP $httpCode)")
+            )
+        }
+
+        return Spn2SubmitResult.PermanentFailure(
+            friendlyErrorReason(ext, msg, "Submission rejected (HTTP $httpCode)")
+        )
+    }
+
+    internal fun parsePollResponse(
+        httpCode: Int,
+        rawBody: String,
+        originalUrl: String,
+        retryAfterHeader: Int? = null
+    ): Spn2PollResult {
+        if (httpCode == 429) {
+            return Spn2PollResult.RateLimited(retryAfterHeader)
+        }
+        // SPN2 frequently returns brief 404 (job propagating to Redis), 408, or 5xx during polling.
+        // Treat these as transient poll glitches instead of aborting a live capture!
+        if (httpCode == 404 || httpCode == 408 || httpCode in 500..599) {
+            return Spn2PollResult.TransientFailure("Temporary SPN2 status error (HTTP $httpCode)")
+        }
+        if (httpCode !in 200..299) {
+            return Spn2PollResult.PermanentError("Status check rejected (HTTP $httpCode)")
+        }
+
+        val parsed = runCatching { statusAdapter.fromJson(rawBody) }.getOrNull()
+            ?: return Spn2PollResult.TransientFailure("SPN2 returned temporary non-JSON status payload")
+
+        return when (parsed.status?.lowercase(Locale.ROOT)) {
+            "pending" -> Spn2PollResult.Pending(
+                embedsCount = parsed.counters?.embeds ?: 0,
+                outlinksCount = parsed.counters?.outlinks ?: 0
+            )
+            "success" -> {
+                val timestamp = parsed.timestamp?.takeIf { it.isNotBlank() }
+                val resolvedUrl = parsed.originalUrl?.takeIf { it.isNotBlank() } ?: originalUrl
+                if (timestamp != null) {
+                    val snapshotUrl = "$WAYBACK_WEB_BASE_URL/$timestamp/$resolvedUrl"
+                    Spn2PollResult.Success(snapshotUrl = snapshotUrl, timestamp = timestamp)
+                } else {
+                    Spn2PollResult.Success(
+                        snapshotUrl = "$WAYBACK_WEB_BASE_URL/$resolvedUrl",
+                        timestamp = ""
+                    )
+                }
+            }
+            "error" -> {
+                val ext = parsed.statusExt?.trim().orEmpty()
+                val msg = (parsed.message ?: parsed.exception)?.trim().orEmpty()
+                val friendly = friendlyErrorReason(
+                    statusExt = ext,
+                    message = msg,
+                    fallback = "Capture failed on Wayback Machine"
+                )
+                if (ext.equals("error:too-many-requests", ignoreCase = true)) {
+                    Spn2PollResult.RateLimited(retryAfterHeader)
+                } else if (isRetryableStatusExt(ext, msg)) {
+                    Spn2PollResult.RetryableJobError(friendly)
+                } else {
+                    Spn2PollResult.PermanentError(friendly)
+                }
+            }
+            else -> Spn2PollResult.Pending(
+                embedsCount = parsed.counters?.embeds ?: 0,
+                outlinksCount = parsed.counters?.outlinks ?: 0
+            )
+        }
+    }
+
+    internal fun parseAvailabilityResponse(
+        rawBody: String,
+        minTimestampUtcMs: Long
+    ): Spn2AvailabilitySnapshot? {
+        val parsed = runCatching { availabilityAdapter.fromJson(rawBody) }.getOrNull() ?: return null
+        val closest = parsed.archivedSnapshots?.closest ?: return null
+        if (closest.available != true) return null
+        val rawUrl = closest.url?.trim().orEmpty()
+        val timestamp = closest.timestamp?.trim().orEmpty()
+        if (rawUrl.isEmpty() || timestamp.isEmpty()) return null
+
+        val snapshotMs = parseWaybackTimestampUtcMs(timestamp) ?: return null
+        if (snapshotMs < minTimestampUtcMs) return null
+
+        val httpsUrl = if (rawUrl.startsWith("http://web.archive.org/")) {
+            rawUrl.replaceFirst("http://", "https://")
+        } else {
+            rawUrl
+        }
+        return Spn2AvailabilitySnapshot(snapshotUrl = httpsUrl, timestamp = timestamp)
+    }
+
+    internal fun parseWaybackTimestampUtcMs(timestamp: String): Long? {
+        if (timestamp.length < 14) return null
+        val normalized = timestamp.take(14)
+        return runCatching {
+            val fmt = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+            fmt.parse(normalized)?.time
+        }.getOrNull()
+    }
+
+    internal fun isRetryableStatusExt(statusExt: String?, message: String?): Boolean {
+        val ext = statusExt?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val msg = message?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+        if (ext in RETRYABLE_STATUS_EXT_CODES) return true
+        return msg.contains("timeout") ||
+            msg.contains("timed out") ||
+            msg.contains("temporarily unavailable") ||
+            msg.contains("bad gateway") ||
+            msg.contains("service unavailable") ||
+            msg.contains("internal server error") ||
+            msg.contains("active sessions") ||
+            msg.contains("too many requests") ||
+            msg.contains("try again later")
+    }
+
+    private fun friendlyErrorReason(statusExt: String?, message: String?, fallback: String): String {
         val cleanMsg = message?.trim().orEmpty()
         val cleanExt = statusExt?.trim().orEmpty()
+
+        val readableHint = when (cleanExt.lowercase(Locale.ROOT)) {
+            "error:blocked-url", "error:blocked-site" ->
+                "Blocked by Wayback Machine policy or robots.txt"
+            "error:invalid-url-syntax" ->
+                "Invalid URL syntax rejected by Wayback Machine"
+            "error:invalid-host-resolution" ->
+                "Website domain could not be resolved (DNS error)"
+            "error:not-found" ->
+                "Target webpage returned HTTP 404 Not Found"
+            "error:forbidden" ->
+                "Target website blocked Archive.org crawler (HTTP 403)"
+            "error:soft-time-limit-exceeded", "error:gateway-timeout" ->
+                "Target website took too long to respond to Archive.org"
+            "error:user-session-limit" ->
+                "SPN2 concurrent session limit reached"
+            "error:too-many-requests" ->
+                "Archive.org rate limit reached"
+            else -> null
+        }
+
         return when {
             cleanMsg.isNotEmpty() && cleanExt.isNotEmpty() && !cleanMsg.contains(cleanExt) ->
                 "$cleanMsg ($cleanExt)"
             cleanMsg.isNotEmpty() -> cleanMsg
+            readableHint != null -> "$readableHint ($cleanExt)"
             cleanExt.isNotEmpty() -> cleanExt
             else -> fallback
         }
@@ -291,11 +583,28 @@ class Spn2ApiClient {
         private const val SPN2_STATUS_BASE_URL = "https://web.archive.org/save/status"
         private const val SPN2_USER_STATUS_URL = "https://web.archive.org/save/status/user"
         private const val WAYBACK_WEB_BASE_URL = "https://web.archive.org/web"
+        private const val WAYBACK_AVAILABILITY_URL = "https://archive.org/wayback/available"
 
         private const val HEADER_AUTHORIZATION = "Authorization"
         private const val HEADER_ACCEPT = "Accept"
+        private const val HEADER_CACHE_CONTROL = "Cache-Control"
         private const val HEADER_USER_AGENT = "User-Agent"
         private const val MIME_JSON = "application/json"
+        private const val NO_CACHE_VALUE = "no-cache, no-store"
         private const val USER_AGENT = "WaybackBatch-Android/1.0 (SPN2)"
+
+        private val RETRYABLE_STATUS_EXT_CODES = setOf(
+            "error:user-session-limit",
+            "error:too-many-requests",
+            "error:gateway-timeout",
+            "error:bad-gateway",
+            "error:internal-server-error",
+            "error:service-unavailable",
+            "error:soft-time-limit-exceeded",
+            "error:celery",
+            "error:job-failed",
+            "error:network-error",
+            "error:proxy-error"
+        )
     }
 }

@@ -261,7 +261,7 @@ fun HistoryView(
                 )
             )
 
-            // Filter Pills
+            // Filter Pills (44dp comfortable thumb height)
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -274,7 +274,7 @@ fun HistoryView(
                             onSelectFilter(filter)
                         },
                         modifier = Modifier
-                            .height(36.dp)
+                            .height(40.dp)
                             .testTag("history_filter_${filter.name.lowercase()}"),
                         shape = CircleShape,
                         color = if (isSelected) ext.cyanContainer else ext.surfaceObsidian,
@@ -284,7 +284,7 @@ fun HistoryView(
                         )
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 14.dp),
+                            modifier = Modifier.padding(horizontal = 15.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -337,6 +337,7 @@ fun HistoryView(
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
                             onRemoveItem = onRemoveItem,
+                            activeWorkStatus = uiState.workStatus,
                             showTimestamp = true,
                             modifier = Modifier.animateItem(
                                 placementSpec = spring(
@@ -445,6 +446,29 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
         }
     }
 
+    var liveElapsedSeconds by remember(uiState.workStatus.processingStartedMs) {
+        mutableIntStateOf(
+            if (uiState.workStatus.processingStartedMs > 0L) {
+                ((System.currentTimeMillis() - uiState.workStatus.processingStartedMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+            } else {
+                0
+            }
+        )
+    }
+    LaunchedEffect(uiState.workStatus.processingStartedMs, uiState.workStatus.phase, uiState.isBatchActive) {
+        while (uiState.isBatchActive &&
+            uiState.workStatus.phase == BatchArchiveWorker.PHASE_PROCESSING &&
+            uiState.workStatus.processingStartedMs > 0L
+        ) {
+            liveElapsedSeconds = ((System.currentTimeMillis() - uiState.workStatus.processingStartedMs) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+            delay(1_000L)
+        }
+    }
+
     val pulse = rememberInfiniteTransition(label = "hist_pulse")
     val pulseAlpha by pulse.animateFloat(
         initialValue = 0.35f,
@@ -456,14 +480,26 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
         label = "hist_pulse_alpha"
     )
 
-    val isRateLimited = uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED
-    val isCooldown = uiState.workStatus.phase == BatchArchiveWorker.PHASE_COOLDOWN
+    val phase = uiState.workStatus.phase
+    val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
+        phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
+        phase == BatchArchiveWorker.PHASE_RETRYING
 
     val headlineStatus = when {
-        uiState.workStatus.isRunning && isRateLimited && liveRemainingSeconds > 0 ->
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
             "Rate limit backoff · ${liveRemainingSeconds}s remaining"
-        uiState.workStatus.isRunning && isCooldown && liveRemainingSeconds > 0 ->
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
+            "SPN2 slots busy · waiting ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RETRYING && liveRemainingSeconds > 0 ->
+            "Auto-retrying #${uiState.workStatus.currentIndex}/${uiState.totalCount} in ${liveRemainingSeconds}s"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
             "Cooldown · ${liveRemainingSeconds}s until #${uiState.workStatus.currentIndex} of ${uiState.totalCount}"
+        uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
+            val embeds = uiState.workStatus.embedsCaptured
+            val resPart = if (embeds > 0) " · $embeds resources" else ""
+            val elapsedPart = if (liveElapsedSeconds > 0) " · ${liveElapsedSeconds}s" else ""
+            "Capturing #${uiState.workStatus.currentIndex}/${uiState.totalCount}$elapsedPart$resPart"
+        }
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
         uiState.workStatus.isEnqueued -> "Waiting for network connection…"
@@ -475,7 +511,7 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
     }
 
     val indicatorColor = when {
-        isRateLimited -> ext.amberAccent
+        isWarningPhase && uiState.isBatchActive -> ext.amberAccent
         uiState.isBatchActive -> ext.cyanAccent
         uiState.settings.isPaused && uiState.hasPendingWork -> ext.amberAccent
         !uiState.hasPendingWork -> ext.emeraldAccent
@@ -488,7 +524,14 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
             .testTag("history_live_overview"),
         shape = RoundedCornerShape(18.dp),
         color = ext.surfaceObsidian,
-        border = BorderStroke(1.dp, ext.hairlineBorder)
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isWarningPhase && uiState.isBatchActive) {
+                ext.amberAccent.copy(alpha = 0.4f)
+            } else {
+                ext.hairlineBorder
+            }
+        )
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
@@ -514,7 +557,11 @@ private fun HistoryLiveOverviewCard(uiState: MainUiState) {
                     Text(
                         text = headlineStatus,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isRateLimited) ext.amberAccent else MaterialTheme.colorScheme.onSurface,
+                        color = if (isWarningPhase && uiState.isBatchActive) {
+                            ext.amberAccent
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

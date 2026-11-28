@@ -291,7 +291,7 @@ fun ItemDetailBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = "FAILURE REASON",
@@ -303,6 +303,30 @@ fun ItemDetailBottomSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopyUrl(item.errorMessage)
+                            },
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("detail_copy_error"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                tint = ext.coralError,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Copy Error",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.coralError
+                            )
+                        }
                     }
                 }
             }

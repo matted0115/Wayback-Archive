@@ -186,7 +186,16 @@ fun WaybackBatchScreen(
 
     val handleCopyUrl: (String) -> Unit = { url ->
         copyToClipboard(context, url)
-        viewModel.notifyMessage("Link copied to clipboard", isSuccess = true)
+        viewModel.notifyMessage("Copied to clipboard", isSuccess = true)
+    }
+
+    val handlePasteClipboard: () -> Unit = {
+        val pasted = readFromClipboard(context)
+        if (!pasted.isNullOrBlank()) {
+            viewModel.onInputTextChanged(pasted)
+        } else {
+            viewModel.notifyMessage("Clipboard is empty.")
+        }
     }
 
     val handleOpenUrl: (String) -> Unit = { url ->
@@ -267,6 +276,7 @@ fun WaybackBatchScreen(
                                 onRetryItem = viewModel::retrySingleItem,
                                 onRemoveItem = viewModel::removeItem,
                                 onInputTextChanged = viewModel::onInputTextChanged,
+                                onPasteClipboard = handlePasteClipboard,
                                 onAddUrls = viewModel::addDetectedUrlsToQueue,
                                 onImportFile = {
                                     importDocumentLauncher.launch(
@@ -413,6 +423,7 @@ private fun ArchiveWorkspaceView(
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
     onInputTextChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
     onAddUrls: () -> Unit,
     onImportFile: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -464,6 +475,7 @@ private fun ArchiveWorkspaceView(
                             onOpenSnapshot = onOpenSnapshot,
                             onRetryItem = onRetryItem,
                             onRemoveItem = onRemoveItem,
+                            activeWorkStatus = uiState.workStatus,
                             modifier = Modifier.animateItem(
                                 placementSpec = spring(
                                     dampingRatio = Spring.DampingRatioLowBouncy,
@@ -479,6 +491,7 @@ private fun ArchiveWorkspaceView(
         ThumbControlDock(
             uiState = uiState,
             onInputTextChanged = onInputTextChanged,
+            onPasteClipboard = onPasteClipboard,
             onAddUrls = onAddUrls,
             onImportFile = onImportFile,
             onOpenSettings = onOpenSettings,
@@ -565,6 +578,13 @@ private fun EmptyQueueState(
 private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("Wayback URL", text))
+}
+
+private fun readFromClipboard(context: Context): String? {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    val clip = clipboard.primaryClip ?: return null
+    if (clip.itemCount <= 0) return null
+    return clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
 }
 
 private fun openExternalUrl(context: Context, url: String): Boolean {

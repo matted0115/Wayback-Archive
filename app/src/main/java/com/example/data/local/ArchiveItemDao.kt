@@ -45,6 +45,23 @@ interface ArchiveItemDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    /**
+     * Re-queues an interrupted item WITHOUT erasing its active SPN2 jobId so the worker
+     * resumes polling the existing job instead of submitting a duplicate capture request.
+     */
+    @Query(
+        """
+        UPDATE archive_items
+        SET status = :queued,
+            errorMessage = NULL
+        WHERE id = :id
+        """
+    )
+    suspend fun preserveJobAndRequeue(
+        id: Long,
+        queued: ArchiveStatus = ArchiveStatus.QUEUED
+    )
+
     @Query(
         """
         UPDATE archive_items
@@ -97,19 +114,21 @@ interface ArchiveItemDao {
         updatedAt: Long = System.currentTimeMillis()
     ): Int
 
+    /**
+     * Preserves jobId and updatedAt when recovering interrupted in-flight items so
+     * fresh SPN2 jobs can resume polling rather than creating duplicate sessions.
+     */
     @Query(
         """
         UPDATE archive_items
-        SET status = :queued,
-            updatedAt = :updatedAt
+        SET status = :queued
         WHERE status IN (:submitting, :processing)
         """
     )
     suspend fun resetInFlightToQueued(
         queued: ArchiveStatus = ArchiveStatus.QUEUED,
         submitting: ArchiveStatus = ArchiveStatus.SUBMITTING,
-        processing: ArchiveStatus = ArchiveStatus.PROCESSING,
-        updatedAt: Long = System.currentTimeMillis()
+        processing: ArchiveStatus = ArchiveStatus.PROCESSING
     ): Int
 
     @Query("DELETE FROM archive_items WHERE id = :id")

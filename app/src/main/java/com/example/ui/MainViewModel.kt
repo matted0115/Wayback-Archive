@@ -379,8 +379,10 @@ class MainViewModel(
                 _events.emit(UiEvent.Snackbar("Add your Archive.org S3 keys before starting."))
                 return@launch
             }
-            val queued = repository.countByStatus(ArchiveStatus.QUEUED)
-            if (queued == 0) {
+            val pending = repository.countByStatus(ArchiveStatus.QUEUED) +
+                repository.countByStatus(ArchiveStatus.SUBMITTING) +
+                repository.countByStatus(ArchiveStatus.PROCESSING)
+            if (pending == 0) {
                 _events.emit(UiEvent.Snackbar("No queued URLs to archive."))
                 return@launch
             }
@@ -426,7 +428,16 @@ class MainViewModel(
     fun retrySingleItem(id: Long) {
         viewModelScope.launch {
             repository.resetItemToQueued(id)
-            _events.emit(UiEvent.Snackbar("Moved back to queue"))
+            if (credentialsStore.current().isConfigured &&
+                !uiState.value.isBatchActive &&
+                !settingsStore.current().isPaused
+            ) {
+                cancelledByUser = false
+                workCoordinator.startOrResume()
+                _events.emit(UiEvent.Snackbar("Retrying URL now…"))
+            } else {
+                _events.emit(UiEvent.Snackbar("Moved back to queue"))
+            }
         }
     }
 

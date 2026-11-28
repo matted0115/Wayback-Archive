@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.Pause
@@ -66,6 +67,7 @@ import com.example.ui.theme.WaybackTheme
 fun ThumbControlDock(
     uiState: MainUiState,
     onInputTextChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
     onAddUrls: () -> Unit,
     onImportFile: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -165,7 +167,7 @@ fun ThumbControlDock(
                 }
             }
 
-            // Straightforward multi-URL input box
+            // Straightforward multi-URL input box with one-tap Paste / Clear action
             OutlinedTextField(
                 value = uiState.inputText,
                 onValueChange = onInputTextChanged,
@@ -193,25 +195,63 @@ fun ThumbControlDock(
                     unfocusedBorderColor = ext.hairlineBorderStrong,
                     cursorColor = ext.cyanAccent
                 ),
-                trailingIcon = if (uiState.inputText.isNotEmpty()) {
-                    {
+                trailingIcon = {
+                    if (uiState.inputText.isNotEmpty()) {
                         Surface(
-                            onClick = { onInputTextChanged("") },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onInputTextChanged("")
+                            },
                             shape = CircleShape,
                             color = ext.surfaceElevated,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(38.dp)
+                                .testTag("clear_input_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Clear input text",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPasteClipboard()
+                            },
+                            shape = RoundedCornerShape(11.dp),
+                            color = ext.surfaceElevated,
+                            border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .height(38.dp)
+                                .testTag("paste_clipboard_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = "Paste links from clipboard",
+                                    tint = ext.cyanAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Paste",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.cyanAccent
                                 )
                             }
                         }
                     }
-                } else null
+                }
             )
 
             // Instant Queue CTA when valid URLs are detected
@@ -439,7 +479,7 @@ fun ThumbControlDock(
                     }
 
                     TransportMode.IDLE -> {
-                        val canStart = uiState.queuedCount > 0
+                        val canStart = uiState.queuedCount > 0 || uiState.workingCount > 0
                         Button(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -466,7 +506,7 @@ fun ThumbControlDock(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (canStart) {
-                                    "${stringResource(R.string.start_batch_action)} · ${uiState.queuedCount}"
+                                    "${stringResource(R.string.start_batch_action)} · ${uiState.queuedCount + uiState.workingCount}"
                                 } else {
                                     stringResource(R.string.start_batch_action)
                                 },
