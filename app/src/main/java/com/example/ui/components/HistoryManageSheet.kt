@@ -31,6 +31,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -205,14 +206,14 @@ private fun CleanOptionRow(
 ) {
     val ext = WaybackTheme.extendedColors
     val containerColor = when {
-        !enabled -> ext.surfaceElevated.copy(alpha = 0.4f)
+        !enabled -> ext.surfaceElevated.copy(alpha = 0.38f)
         isDanger -> ext.coralErrorContainer.copy(alpha = 0.45f)
-        else -> ext.surfaceElevated
+        else -> ext.surfaceGlass
     }
-    val borderColor = when {
-        !enabled -> ext.hairlineBorder
-        isDanger -> ext.coralError.copy(alpha = 0.45f)
-        else -> ext.hairlineBorderStrong
+    val borderBrush = when {
+        !enabled -> Brush.verticalGradient(listOf(ext.hairlineBorder, ext.hairlineBorder))
+        isDanger -> Brush.verticalGradient(listOf(ext.coralError.copy(alpha = 0.50f), ext.coralError.copy(alpha = 0.25f)))
+        else -> Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
     }
     val contentAlpha = if (enabled) 1f else 0.42f
 
@@ -224,7 +225,7 @@ private fun CleanOptionRow(
             .testTag(testTag),
         shape = RoundedCornerShape(16.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, borderBrush)
     ) {
         Row(
             modifier = Modifier

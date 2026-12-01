@@ -447,6 +447,9 @@ class BatchArchiveWorker(
                 state.lastSubmitAtMs = afterSubmitMs
             }
 
+            val burstHasRateLimit = resultsWithCandidates.any { it.second is Spn2SubmitResult.RateLimited }
+            val burstHasSlotLimit = resultsWithCandidates.any { it.second is Spn2SubmitResult.SessionLimitReached }
+
             for ((candidate, submitResult) in resultsWithCandidates) {
                 handleSubmitOutcome(
                     state = state,
@@ -459,7 +462,9 @@ class BatchArchiveWorker(
                     activeSettings = activeSettings,
                     userGapMs = userGapMs,
                     minAllowedGapMs = minAllowedGapMs,
-                    effectiveGapMs = snap.effectiveGapMs
+                    effectiveGapMs = snap.effectiveGapMs,
+                    burstHasRateLimit = burstHasRateLimit,
+                    burstHasSlotLimit = burstHasSlotLimit
                 )
             }
 
@@ -478,7 +483,9 @@ class BatchArchiveWorker(
         activeSettings: BatchSettings,
         userGapMs: Long,
         minAllowedGapMs: Long,
-        effectiveGapMs: Long
+        effectiveGapMs: Long,
+        burstHasRateLimit: Boolean,
+        burstHasSlotLimit: Boolean
     ) {
         val repository = container.archiveRepository
         val apiClient = container.spn2ApiClient
@@ -487,26 +494,29 @@ class BatchArchiveWorker(
         when (submitResult) {
             is Spn2SubmitResult.Accepted -> {
                 stateMutex.withLock {
-                    state.consecutiveRateLimits = 0
-                    state.consecutiveSlotWaits = 0
-                    state.consecutiveCleanSubmits++
-                    state.serverAvailableSlots = state.serverAvailableSlots?.let { (it - 1).coerceAtLeast(0) }
-
-                    // Rapidly recover back to full speed after any brief 429 cooldown
-                    if (state.consecutiveCleanSubmits >= CLEAN_SUBMITS_FOR_SPEEDUP) {
-                        state.consecutiveCleanSubmits = 0
-                        if (state.learnedMinGapMs > minAllowedGapMs) {
-                            state.learnedMinGapMs = (state.learnedMinGapMs - 600L)
-                                .coerceAtLeast(minAllowedGapMs)
+                    if (!burstHasRateLimit) {
+                        state.consecutiveRateLimits = 0
+                        state.consecutiveCleanSubmits++
+                        // Rapidly recover back to full speed after any brief 429 cooldown
+                        if (state.consecutiveCleanSubmits >= CLEAN_SUBMITS_FOR_SPEEDUP) {
+                            state.consecutiveCleanSubmits = 0
+                            if (state.learnedMinGapMs > minAllowedGapMs) {
+                                state.learnedMinGapMs = (state.learnedMinGapMs - 600L)
+                                    .coerceAtLeast(minAllowedGapMs)
+                            }
                         }
                     }
+                    if (!burstHasSlotLimit) {
+                        state.consecutiveSlotWaits = 0
+                    }
+                    state.serverAvailableSlots = state.serverAvailableSlots?.let { (it - 1).coerceAtLeast(0) }
 
                     val nextGapMs = if (activeSettings.smartAutoPace) {
                         maxOf(userGapMs, state.learnedMinGapMs)
                     } else {
                         userGapMs
                     }
-                    state.nextAllowedSubmitAtMs = afterSubmitMs + nextGapMs
+                    state.nextAllowedSubmitAtMs = maxOf(state.nextAllowedSubmitAtMs, afterSubmitMs + nextGapMs)
                 }
 
                 if (repository.exists(candidate.id)) {
@@ -532,11 +542,14 @@ class BatchArchiveWorker(
 
             is Spn2SubmitResult.AlreadyCapturedRecently -> {
                 stateMutex.withLock {
-                    state.consecutiveRateLimits = 0
-                    state.consecutiveSlotWaits = 0
+                    if (!burstHasRateLimit) state.consecutiveRateLimits = 0
+                    if (!burstHasSlotLimit) state.consecutiveSlotWaits = 0
                     state.retryAttemptsByItem.remove(candidate.id)
                     state.itemNotBeforeMs.remove(candidate.id)
-                    state.nextAllowedSubmitAtMs = afterSubmitMs + min(userGapMs, 600L)
+                    state.nextAllowedSubmitAtMs = maxOf(
+                        state.nextAllowedSubmitAtMs,
+                        afterSubmitMs + min(userGapMs, 600L)
+                    )
                 }
                 val minMs = afterSubmitMs - RECENT_SNAPSHOT_WINDOW_MS
                 val existing = apiClient.checkRecentWaybackSnapshot(candidate.originalUrl, minMs)
@@ -555,7 +568,7 @@ class BatchArchiveWorker(
             }
 
             // Server slots momentarily full — NOT a rate limit!
-            // Keep full speed, wait just 2–3.5s, and wake as soon as a server slot frees up!
+            // Keep full speed, wait just 2–2.5s, and wake as soon as a server slot frees up!
             is Spn2SubmitResult.SessionLimitReached -> {
                 if (repository.exists(candidate.id)) {
                     repository.resetItemToQueued(candidate.id)
@@ -565,7 +578,7 @@ class BatchArchiveWorker(
                     state.serverAvailableSlots = 0
                     state.lastSlotCheckAtMs = 0L // Ask updater to refresh live free slots ASAP
                     val briskWaitMs = min(2_000L + (state.consecutiveSlotWaits - 1) * 500L, MAX_SLOT_WAIT_MS)
-                    state.nextAllowedSubmitAtMs = afterSubmitMs + briskWaitMs
+                    state.nextAllowedSubmitAtMs = maxOf(state.nextAllowedSubmitAtMs, afterSubmitMs + briskWaitMs)
                 }
                 updaterWake.trySend(Unit)
             }
@@ -586,7 +599,10 @@ class BatchArchiveWorker(
                     } else {
                         min(7 * state.consecutiveRateLimits, 30)
                     }
-                    state.nextAllowedSubmitAtMs = afterSubmitMs + backoffSec * 1_000L
+                    state.nextAllowedSubmitAtMs = maxOf(
+                        state.nextAllowedSubmitAtMs,
+                        afterSubmitMs + backoffSec * 1_000L
+                    )
                 }
             }
 
@@ -619,7 +635,7 @@ class BatchArchiveWorker(
                     return
                 }
                 stateMutex.withLock {
-                    state.nextAllowedSubmitAtMs = afterSubmitMs + 1_500L
+                    state.nextAllowedSubmitAtMs = maxOf(state.nextAllowedSubmitAtMs, afterSubmitMs + 1_500L)
                 }
                 scheduleItemRetryOrFail(
                     itemId = candidate.id,
@@ -634,7 +650,10 @@ class BatchArchiveWorker(
                 stateMutex.withLock {
                     state.retryAttemptsByItem.remove(candidate.id)
                     state.itemNotBeforeMs.remove(candidate.id)
-                    state.nextAllowedSubmitAtMs = afterSubmitMs + min(userGapMs, 500L)
+                    state.nextAllowedSubmitAtMs = maxOf(
+                        state.nextAllowedSubmitAtMs,
+                        afterSubmitMs + min(userGapMs, 500L)
+                    )
                 }
                 if (repository.exists(candidate.id)) {
                     repository.markFailed(candidate.id, submitResult.message)
@@ -916,7 +935,10 @@ class BatchArchiveWorker(
                     recordCompletion(state.completedTimestampsMs)
                     state.consecutiveRateLimits = 0
                     state.consecutiveSlotWaits = 0
-                    state.serverAvailableSlots = state.serverAvailableSlots?.plus(1)
+                    // Request a fresh server slot probe instead of inflating slots without bound
+                    if ((state.serverAvailableSlots ?: 0) <= 0) {
+                        state.lastSlotCheckAtMs = 0L
+                    }
                 }
                 true
             }

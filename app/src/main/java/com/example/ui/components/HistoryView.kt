@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -139,6 +140,7 @@ fun HistoryView(
 
                 HistoryFilterRow(
                     selectedFilter = uiState.historyFilter,
+                    screenshotCount = uiState.screenshotCount,
                     onSelectFilter = onSelectFilter
                 )
 
@@ -225,6 +227,7 @@ fun HistoryView(
                 item(key = "history_filter_pills") {
                     HistoryFilterRow(
                         selectedFilter = uiState.historyFilter,
+                        screenshotCount = uiState.screenshotCount,
                         onSelectFilter = onSelectFilter
                     )
                 }
@@ -397,10 +400,13 @@ private fun EmptyHistoryView(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorder),
-                modifier = Modifier.size(60.dp)
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceGlass,
+                border = BorderStroke(
+                    1.dp,
+                    Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+                ),
+                modifier = Modifier.size(64.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -646,29 +652,43 @@ private fun HistorySearchField(
 @Composable
 private fun HistoryFilterRow(
     selectedFilter: HistoryFilter,
+    screenshotCount: Int,
     onSelectFilter: (HistoryFilter) -> Unit
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
+    val visibleFilters = HistoryFilter.entries.filter { filter ->
+        filter != HistoryFilter.SCREENSHOTS ||
+            screenshotCount > 0 ||
+            selectedFilter == HistoryFilter.SCREENSHOTS
+    }
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        items(HistoryFilter.entries) { filter ->
+        items(visibleFilters) { filter ->
             val isSelected = filter == selectedFilter
+            val isShots = filter == HistoryFilter.SCREENSHOTS
+            val activeAccent = if (isShots) ext.violetAccent else ext.cyanAccent
+            val activeContainer = if (isShots) ext.violetContainer else ext.cyanContainer
+            val pillLabel = if (isShots && screenshotCount > 0) {
+                "${filter.label} ($screenshotCount)"
+            } else {
+                filter.label
+            }
             Surface(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelectFilter(filter)
                 },
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(40.dp)
                     .testTag("history_filter_${filter.name.lowercase()}"),
                 shape = CircleShape,
-                color = if (isSelected) ext.cyanContainer else ext.surfaceGlass,
+                color = if (isSelected) activeContainer else ext.surfaceGlass,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (isSelected) ext.cyanAccent.copy(alpha = 0.65f) else ext.hairlineBorderStrong
+                    color = if (isSelected) activeAccent.copy(alpha = 0.65f) else ext.hairlineBorderStrong
                 )
             ) {
                 Box(
@@ -676,10 +696,10 @@ private fun HistoryFilterRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = filter.label,
+                        text = pillLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) ext.cyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -864,13 +884,18 @@ private fun SelectionContextBar(
             .fillMaxWidth()
             .testTag("history_selection_context_bar"),
         shape = RoundedCornerShape(16.dp),
-        color = ext.cyanContainer.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.5f))
+        color = ext.cyanContainer.copy(alpha = 0.50f),
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(ext.cyanAccent.copy(alpha = 0.65f), ext.cyanAccent.copy(alpha = 0.25f))
+            )
+        )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -891,14 +916,14 @@ private fun SelectionContextBar(
                         onSelectOlder()
                     },
                     shape = CircleShape,
-                    color = ext.surfaceObsidian,
+                    color = ext.surfaceGlass,
                     border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(38.dp)
                         .testTag("select_older_chip")
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 11.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -915,14 +940,14 @@ private fun SelectionContextBar(
                         onSelectAllVisible()
                     },
                     shape = CircleShape,
-                    color = ext.surfaceObsidian,
+                    color = ext.surfaceGlass,
                     border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(38.dp)
                         .testTag("select_all_visible_chip")
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 11.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -933,23 +958,19 @@ private fun SelectionContextBar(
                     }
                 }
 
-                Surface(
+                IconButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onExitSelectionMode()
                     },
-                    shape = CircleShape,
-                    color = ext.surfaceObsidian,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Exit selection",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Exit selection",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

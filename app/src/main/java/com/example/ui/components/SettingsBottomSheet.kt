@@ -388,8 +388,8 @@ fun SettingsBottomSheet(
                 accent = ext.violetAccent,
                 accentContainer = ext.violetContainer,
                 title = "Capture Page Screenshot",
-                subtitle = "Saves a full visual PNG screenshot alongside each archived snapshot so you can preview it right inside item details.",
-                paramTag = if (settings.captureScreenshot) "Active · capture_screenshot=1 (previewable in details)" else "Off · Fastest text & asset archiving",
+                subtitle = "Saves a full visual PNG screenshot alongside each archived snapshot so you can zoom & preview it right inside item details.",
+                paramTag = if (settings.captureScreenshot) "Active · capture_screenshot=1 (immediate PNG indexing)" else "Off · Fastest text & asset archiving",
                 checked = settings.captureScreenshot,
                 onCheckedChange = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -405,7 +405,11 @@ fun SettingsBottomSheet(
                 accentContainer = ext.emeraldContainer,
                 title = "Fast Batch Indexing",
                 subtitle = "Recommended by Archive.org for bulk archiving. Reduces immediate Wayback index contention so capture slots free up faster.",
-                paramTag = if (settings.delayWbAvailability) "Active · delay_wb_availability=1 (max throughput)" else "Off · Immediate Wayback index visibility",
+                paramTag = when {
+                    settings.captureScreenshot -> "Auto-bypassed while Screenshot is ON so PNGs load immediately"
+                    settings.delayWbAvailability -> "Active · delay_wb_availability=1 (max throughput)"
+                    else -> "Off · Immediate Wayback index visibility"
+                },
                 checked = settings.delayWbAvailability,
                 onCheckedChange = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

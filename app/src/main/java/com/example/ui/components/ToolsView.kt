@@ -29,8 +29,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
@@ -113,6 +117,7 @@ fun ToolsView(
     onCopyUrl: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onCopyJobId: (String) -> Unit = onCopyUrl,
+    isLandscape: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ext = WaybackTheme.extendedColors
@@ -130,8 +135,11 @@ fun ToolsView(
                 .fillMaxWidth()
                 .padding(top = 4.dp, bottom = 10.dp),
             shape = RoundedCornerShape(16.dp),
-            color = ext.surfaceObsidian,
-            border = BorderStroke(1.dp, ext.hairlineBorder)
+            color = ext.surfaceGlass,
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+            )
         ) {
             Row(
                 modifier = Modifier
@@ -183,6 +191,7 @@ fun ToolsView(
                 ToolsSubTab.CDX_CHECKER -> CdxCheckerPanel(
                     tools = tools,
                     hasQueuedItems = uiState.activeQueueItems.isNotEmpty(),
+                    isLandscape = isLandscape,
                     onInputChanged = onCdxInputChanged,
                     onPasteClipboard = onPasteCdxClipboard,
                     onImportFile = onImportCdxFile,
@@ -203,6 +212,7 @@ fun ToolsView(
                 ToolsSubTab.SERVER_STATUS -> Spn2ServerPanel(
                     tools = tools,
                     isConfigured = uiState.credentials.isConfigured,
+                    isLandscape = isLandscape,
                     onRefresh = onRefreshLiveServer,
                     onManualJobIdChanged = onManualJobIdChanged,
                     onLookupManualJob = onLookupManualJob,
@@ -268,6 +278,7 @@ private fun ToolsSubTabPill(
 private fun CdxCheckerPanel(
     tools: ToolsUiState,
     hasQueuedItems: Boolean,
+    isLandscape: Boolean,
     onInputChanged: (String) -> Unit,
     onPasteClipboard: () -> Unit,
     onImportFile: () -> Unit,
@@ -287,6 +298,92 @@ private fun CdxCheckerPanel(
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
 
+    if (isLandscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.45f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CdxInputCard(
+                    tools = tools,
+                    hasQueuedItems = hasQueuedItems,
+                    onInputChanged = onInputChanged,
+                    onPasteClipboard = onPasteClipboard,
+                    onImportFile = onImportFile,
+                    onLoadQueue = onLoadQueue,
+                    onRunCheck = onRunCheck,
+                    onCancelCheck = onCancelCheck
+                )
+                if (tools.cdxResults.isNotEmpty()) {
+                    CdxSummaryControls(
+                        tools = tools,
+                        onFilterSelected = onFilterSelected,
+                        onQueueUnarchived = onQueueUnarchived,
+                        onCopyUnarchived = onCopyUnarchived,
+                        onExportUnarchivedTxt = onExportUnarchivedTxt,
+                        onExportCsv = onExportCsv,
+                        onRetryErrors = onRetryErrors,
+                        onClearResults = onClearResults
+                    )
+                }
+            }
+
+            if (tools.cdxResults.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ext.surfaceGlass,
+                        border = BorderStroke(
+                            1.dp,
+                            Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+                        )
+                    ) {
+                        Text(
+                            text = "Paste URLs on the left and tap Check Wayback CDX to inspect archive coverage.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight()
+                        .testTag("cdx_checker_list"),
+                    contentPadding = PaddingValues(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    itemsIndexed(
+                        items = tools.filteredCdxResults,
+                        key = { idx, it -> "${idx}_${it::class.simpleName}_${it.queryUrl}" }
+                    ) { _, result ->
+                        CdxResultCard(
+                            result = result,
+                            onCopyUrl = onCopyUrl,
+                            onOpenUrl = onOpenUrl
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -295,11 +392,67 @@ private fun CdxCheckerPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "cdx_input_card") {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorder)
-            ) {
+            CdxInputCard(
+                tools = tools,
+                hasQueuedItems = hasQueuedItems,
+                onInputChanged = onInputChanged,
+                onPasteClipboard = onPasteClipboard,
+                onImportFile = onImportFile,
+                onLoadQueue = onLoadQueue,
+                onRunCheck = onRunCheck,
+                onCancelCheck = onCancelCheck
+            )
+        }
+
+        if (tools.cdxResults.isNotEmpty()) {
+            item(key = "cdx_summary") {
+                CdxSummaryControls(
+                    tools = tools,
+                    onFilterSelected = onFilterSelected,
+                    onQueueUnarchived = onQueueUnarchived,
+                    onCopyUnarchived = onCopyUnarchived,
+                    onExportUnarchivedTxt = onExportUnarchivedTxt,
+                    onExportCsv = onExportCsv,
+                    onRetryErrors = onRetryErrors,
+                    onClearResults = onClearResults
+                )
+            }
+
+            itemsIndexed(
+                items = tools.filteredCdxResults,
+                key = { idx, it -> "${idx}_${it::class.simpleName}_${it.queryUrl}" }
+            ) { _, result ->
+                CdxResultCard(
+                    result = result,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CdxInputCard(
+    tools: ToolsUiState,
+    hasQueuedItems: Boolean,
+    onInputChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onImportFile: () -> Unit,
+    onLoadQueue: () -> Unit,
+    onRunCheck: () -> Unit,
+    onCancelCheck: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+        )
+    ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -525,14 +678,24 @@ private fun CdxCheckerPanel(
                             )
                         }
                     }
-                }
-            }
         }
+    }
+}
 
-        // Summary + Queue Unarchived CTA + Filter bar
-        if (tools.cdxResults.isNotEmpty()) {
-            item(key = "cdx_summary") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+@Composable
+private fun CdxSummaryControls(
+    tools: ToolsUiState,
+    onFilterSelected: (CdxResultFilter) -> Unit,
+    onQueueUnarchived: () -> Unit,
+    onCopyUnarchived: () -> Unit,
+    onExportUnarchivedTxt: () -> Unit,
+    onExportCsv: () -> Unit,
+    onRetryErrors: () -> Unit,
+    onClearResults: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -707,16 +870,16 @@ private fun CdxCheckerPanel(
                                 Surface(
                                     onClick = { onFilterSelected(filter) },
                                     shape = CircleShape,
-                                    color = if (selected) filterBg else ext.surfaceObsidian,
+                                    color = if (selected) filterBg else ext.surfaceGlass,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (selected) filterAccent.copy(alpha = 0.55f) else ext.hairlineBorder
+                                        if (selected) filterAccent.copy(alpha = 0.58f) else ext.hairlineBorderStrong
                                     ),
-                                    modifier = Modifier.height(36.dp)
+                                    modifier = Modifier.height(40.dp)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                        modifier = Modifier.padding(horizontal = 13.dp)
                                     ) {
                                         Text(
                                             text = filter.label,
@@ -728,39 +891,23 @@ private fun CdxCheckerPanel(
                             }
                         }
 
-                        Surface(
-                            onClick = onClearResults,
-                            shape = CircleShape,
-                            color = ext.surfaceObsidian,
-                            border = BorderStroke(1.dp, ext.hairlineBorder),
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClearResults()
+                            },
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .testTag("cdx_clear_results_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Clear CDX results",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Clear CDX results",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
-                }
-            }
-
-            items(
-                items = tools.filteredCdxResults,
-                key = { "${it::class.simpleName}_${it.queryUrl}" }
-            ) { result ->
-                CdxResultCard(
-                    result = result,
-                    onCopyUrl = onCopyUrl,
-                    onOpenUrl = onOpenUrl
-                )
-            }
-        }
     }
 }
 
@@ -779,8 +926,11 @@ private fun CdxResultCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = ext.surfaceObsidian,
-        border = BorderStroke(1.dp, ext.hairlineBorder)
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+        )
     ) {
         Column(
             modifier = Modifier
@@ -930,6 +1080,7 @@ private fun CdxResultCard(
 private fun Spn2ServerPanel(
     tools: ToolsUiState,
     isConfigured: Boolean,
+    isLandscape: Boolean,
     onRefresh: () -> Unit,
     onManualJobIdChanged: (String) -> Unit,
     onLookupManualJob: () -> Unit,
@@ -939,8 +1090,95 @@ private fun Spn2ServerPanel(
     onCopyJobId: (String) -> Unit
 ) {
     val ext = WaybackTheme.extendedColors
-    val haptics = LocalHapticFeedback.current
     val overview: ServerLiveOverview? = tools.serverOverview
+    val tasks = overview?.recentTasks.orEmpty()
+
+    if (isLandscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.45f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Spn2ServerHeaderCard(
+                    tools = tools,
+                    isConfigured = isConfigured,
+                    overview = overview,
+                    onRefresh = onRefresh,
+                    onOpenCredentials = onOpenCredentials
+                )
+                Spn2ManualJobCard(
+                    tools = tools,
+                    onManualJobIdChanged = onManualJobIdChanged,
+                    onLookupManualJob = onLookupManualJob,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl,
+                    onCopyJobId = onCopyJobId
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(0.55f)
+                    .fillMaxHeight()
+                    .testTag("spn2_server_list"),
+                contentPadding = PaddingValues(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                if (tasks.isNotEmpty()) {
+                    item(key = "recent_tasks_header") {
+                        Text(
+                            text = "Recent & Pending Server Tasks (${tasks.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                    items(
+                        items = tasks,
+                        key = { it.jobId }
+                    ) { task ->
+                        ServerTaskCard(
+                            task = task,
+                            onCopyUrl = onCopyUrl,
+                            onOpenUrl = onOpenUrl,
+                            onCopyJobId = onCopyJobId
+                        )
+                    }
+                } else {
+                    item(key = "no_recent_tasks_land") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ext.surfaceGlass,
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+                            )
+                        ) {
+                            Text(
+                                text = if (overview != null) {
+                                    "No recent SPN2 job IDs found locally yet. Once you run a batch, live server progress and pending captures appear here."
+                                } else {
+                                    "Tap Refresh on the left to inspect live SPN2 server slots and recent tasks."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -950,15 +1188,94 @@ private fun Spn2ServerPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "server_header_card") {
-            val isServerActive = (overview?.userSlots?.processing ?: 0) > 0 || tools.serverIsLoading
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = ext.surfaceObsidian,
-                border = BorderStroke(
-                    1.dp,
-                    if (isServerActive) ext.cyanAccent.copy(alpha = 0.42f) else ext.hairlineBorder
+            Spn2ServerHeaderCard(
+                tools = tools,
+                isConfigured = isConfigured,
+                overview = overview,
+                onRefresh = onRefresh,
+                onOpenCredentials = onOpenCredentials
+            )
+        }
+
+        item(key = "manual_job_lookup") {
+            Spn2ManualJobCard(
+                tools = tools,
+                onManualJobIdChanged = onManualJobIdChanged,
+                onLookupManualJob = onLookupManualJob,
+                onCopyUrl = onCopyUrl,
+                onOpenUrl = onOpenUrl,
+                onCopyJobId = onCopyJobId
+            )
+        }
+
+        if (tasks.isNotEmpty()) {
+            item(key = "recent_tasks_header") {
+                Text(
+                    text = "Recent & Pending Server Tasks (${tasks.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                 )
-            ) {
+            }
+
+            items(
+                items = tasks,
+                key = { it.jobId }
+            ) { task ->
+                ServerTaskCard(
+                    task = task,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl,
+                    onCopyJobId = onCopyJobId
+                )
+            }
+        } else if (overview != null && !tools.serverIsLoading) {
+            item(key = "no_recent_tasks") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ext.surfaceGlass,
+                    border = BorderStroke(
+                        1.dp,
+                        Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+                    )
+                ) {
+                    Text(
+                        text = "No recent SPN2 job IDs found locally yet. Once you run a batch, live server progress and pending captures appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Spn2ServerHeaderCard(
+    tools: ToolsUiState,
+    isConfigured: Boolean,
+    overview: ServerLiveOverview?,
+    onRefresh: () -> Unit,
+    onOpenCredentials: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    val isServerActive = (overview?.userSlots?.processing ?: 0) > 0 || tools.serverIsLoading
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = if (isServerActive) {
+                    listOf(ext.cyanAccent.copy(alpha = 0.58f), ext.cyanAccent.copy(alpha = 0.16f))
+                } else {
+                    listOf(ext.specularEdge, ext.hairlineBorder)
+                }
+            )
+        )
+    ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1137,17 +1454,28 @@ private fun Spn2ServerPanel(
                             }
                         }
                     }
-                }
-            }
         }
+    }
+}
 
-        // Manual SPN2 Job ID Lookup Card
-        item(key = "manual_job_lookup") {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorder)
-            ) {
+@Composable
+private fun Spn2ManualJobCard(
+    tools: ToolsUiState,
+    onManualJobIdChanged: (String) -> Unit,
+    onLookupManualJob: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopyJobId: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+        )
+    ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1227,48 +1555,6 @@ private fun Spn2ServerPanel(
                             onCopyJobId = onCopyJobId
                         )
                     }
-                }
-            }
-        }
-
-        // Pending & Recent Server Tasks section
-        val tasks = overview?.recentTasks.orEmpty()
-        if (tasks.isNotEmpty()) {
-            item(key = "recent_tasks_header") {
-                Text(
-                    text = "Recent & Pending Server Tasks (${tasks.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-
-            items(
-                items = tasks,
-                key = { it.jobId }
-            ) { task ->
-                ServerTaskCard(
-                    task = task,
-                    onCopyUrl = onCopyUrl,
-                    onOpenUrl = onOpenUrl,
-                    onCopyJobId = onCopyJobId
-                )
-            }
-        } else if (overview != null && !tools.serverIsLoading) {
-            item(key = "no_recent_tasks") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = ext.surfaceObsidian,
-                    border = BorderStroke(1.dp, ext.hairlineBorder)
-                ) {
-                    Text(
-                        text = "No recent SPN2 job IDs found locally yet. Once you run a batch, live server progress and pending captures appear here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
         }
     }
 }
@@ -1290,10 +1576,16 @@ private fun ServerTaskCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = ext.surfaceObsidian,
+        color = ext.surfaceGlass,
         border = BorderStroke(
             width = 1.dp,
-            color = if (task.status == "pending") ext.cyanAccent.copy(alpha = 0.45f) else ext.hairlineBorder
+            brush = Brush.verticalGradient(
+                colors = if (task.status == "pending") {
+                    listOf(ext.cyanAccent.copy(alpha = 0.56f), ext.cyanAccent.copy(alpha = 0.16f))
+                } else {
+                    listOf(ext.specularEdge, ext.hairlineBorder)
+                }
+            )
         )
     ) {
         Column(
@@ -1389,29 +1681,54 @@ private fun ServerTaskCard(
                 )
 
                 val snapUrl = task.snapshotUrl
-                if (!snapUrl.isNullOrBlank()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = { onCopyUrl(snapUrl) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy snapshot URL",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
+                val shotUrl = task.screenshotUrl
+                if (!snapUrl.isNullOrBlank() || !shotUrl.isNullOrBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                        if (!shotUrl.isNullOrBlank()) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenUrl(shotUrl)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoCamera,
+                                    contentDescription = "Open captured screenshot",
+                                    tint = ext.violetAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                        IconButton(
-                            onClick = { onOpenUrl(snapUrl) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = "Open snapshot URL",
-                                tint = ext.cyanAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        if (!snapUrl.isNullOrBlank()) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onCopyUrl(snapUrl)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy snapshot URL",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenUrl(snapUrl)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "Open snapshot URL",
+                                    tint = ext.cyanAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

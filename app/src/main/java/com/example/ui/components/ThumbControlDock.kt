@@ -151,10 +151,11 @@ fun ThumbControlDock(
                     testTag = "quick_toggle_screenshot"
                 )
 
+                val fastIndexEffective = uiState.settings.delayWbAvailability && !uiState.settings.captureScreenshot
                 QuickFeatureTogglePill(
                     icon = Icons.Rounded.Bolt,
-                    label = "Fast Index",
-                    active = uiState.settings.delayWbAvailability,
+                    label = if (uiState.settings.captureScreenshot) "Live Index" else "Fast Index",
+                    active = fastIndexEffective,
                     activeColor = ext.emeraldAccent,
                     activeContainer = ext.emeraldContainer,
                     onClick = {

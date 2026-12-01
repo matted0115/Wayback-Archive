@@ -58,6 +58,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -342,11 +343,24 @@ fun WaybackBatchScreen(
         )
     }
 
+    val handleCopyAllSavedSnapshots: () -> Unit = {
+        val text = viewModel.getSavedSnapshotsText()
+        if (text.isBlank()) {
+            viewModel.notifyMessage("No archived snapshot links to copy yet.")
+        } else {
+            copyToClipboard(context, text)
+            val count = text.lineSequence().count { it.isNotBlank() }
+            viewModel.notifyMessage(
+                message = "Copied $count saved Wayback link${if (count == 1) "" else "s"}",
+                isSuccess = true
+            )
+        }
+    }
+
     val isWarningGlow = uiState.isBatchActive && (
         uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
             uiState.workStatus.phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
-            uiState.workStatus.phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ||
-            uiState.workStatus.isEnqueued
+            uiState.workStatus.phase == BatchArchiveWorker.PHASE_WAITING_NETWORK
         )
 
     BoxWithConstraints(
@@ -568,7 +582,8 @@ fun WaybackBatchScreen(
                                         onOpenCredentials = viewModel::openCredentialsSheet,
                                         onCopyUrl = handleCopyUrl,
                                         onOpenUrl = handleOpenUrl,
-                                        onCopyJobId = handleCopyJobId
+                                        onCopyJobId = handleCopyJobId,
+                                        isLandscape = isLandscapeOrWide
                                     )
                                 }
                             }
@@ -647,6 +662,10 @@ fun WaybackBatchScreen(
             totalCount = uiState.totalCount,
             archivedCount = uiState.archivedCount,
             onDismiss = viewModel::dismissExportSheet,
+            onCopyAllSaved = {
+                viewModel.dismissExportSheet()
+                handleCopyAllSavedSnapshots()
+            },
             onExportCsv = {
                 viewModel.dismissExportSheet()
                 exportCsvLauncher.launch("wayback-batch-${exportTimestamp()}.csv")
@@ -1203,14 +1222,14 @@ private fun QueueQuickActionBar(
                     onEnterSelectMode()
                 },
                 shape = CircleShape,
-                color = ext.surfaceObsidian,
-                border = BorderStroke(1.dp, ext.hairlineBorder),
+                color = ext.surfaceGlass,
+                border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(40.dp)
                     .testTag("queue_select_mode_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1235,13 +1254,13 @@ private fun QueueQuickActionBar(
                 },
                 shape = CircleShape,
                 color = ext.coralErrorContainer.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.34f)),
+                border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.36f)),
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(40.dp)
                     .testTag("queue_clear_all_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1279,13 +1298,18 @@ private fun QueueSelectionHeaderBar(
             .fillMaxWidth()
             .testTag("queue_selection_context_bar"),
         shape = RoundedCornerShape(18.dp),
-        color = ext.cyanContainer.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.50f))
+        color = ext.cyanContainer.copy(alpha = 0.50f),
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(ext.cyanAccent.copy(alpha = 0.65f), ext.cyanAccent.copy(alpha = 0.25f))
+            )
+        )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1297,7 +1321,7 @@ private fun QueueSelectionHeaderBar(
             )
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -1306,7 +1330,7 @@ private fun QueueSelectionHeaderBar(
                         onSelectAll()
                     },
                     shape = CircleShape,
-                    color = ext.surfaceObsidian,
+                    color = ext.surfaceGlass,
                     border = BorderStroke(1.dp, ext.hairlineBorderStrong),
                     modifier = Modifier
                         .height(38.dp)
@@ -1324,23 +1348,19 @@ private fun QueueSelectionHeaderBar(
                     }
                 }
 
-                Surface(
+                IconButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onExit()
                     },
-                    shape = CircleShape,
-                    color = ext.surfaceObsidian,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Exit queue selection",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Exit queue selection",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

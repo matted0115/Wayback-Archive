@@ -1,6 +1,8 @@
 package com.example.worker
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -33,7 +35,16 @@ data class BatchWorkStatus(
 
 class BatchWorkCoordinator(context: Context) {
 
-    private val workManager: WorkManager = WorkManager.getInstance(context.applicationContext)
+    private val appContext: Context = context.applicationContext
+    private val workManager: WorkManager = WorkManager.getInstance(appContext)
+
+    private fun isDeviceOnline(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
     val workStatus: Flow<BatchWorkStatus> = workManager
         .getWorkInfosForUniqueWorkFlow(BatchArchiveWorker.UNIQUE_WORK_NAME)
@@ -60,12 +71,23 @@ class BatchWorkCoordinator(context: Context) {
                     statusDetail = progress.getString(BatchArchiveWorker.KEY_STATUS_DETAIL).orEmpty()
                 )
 
-                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> BatchWorkStatus(
-                    isRunning = false,
-                    isEnqueued = true,
-                    phase = BatchArchiveWorker.PHASE_WAITING_NETWORK,
-                    statusDetail = "Offline · auto-resumes when connected"
-                )
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
+                    val online = isDeviceOnline()
+                    BatchWorkStatus(
+                        isRunning = false,
+                        isEnqueued = true,
+                        phase = if (online) {
+                            BatchArchiveWorker.PHASE_SUBMITTING
+                        } else {
+                            BatchArchiveWorker.PHASE_WAITING_NETWORK
+                        },
+                        statusDetail = if (online) {
+                            "Starting SPN2 pipeline…"
+                        } else {
+                            "Offline · auto-resumes when connected"
+                        }
+                    )
+                }
 
                 WorkInfo.State.FAILED -> BatchWorkStatus(
                     isRunning = false,

@@ -80,6 +80,7 @@ import com.example.data.local.ArchiveItemEntity
 import com.example.data.model.ArchiveStatus
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WaybackTheme
+import com.example.worker.BatchArchiveWorker
 import com.example.worker.BatchWorkStatus
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -144,17 +145,15 @@ fun ArchiveQueueCard(
     }
 
     val workerIsRunning = activeWorkStatus?.isRunning == true
-    val workerIsWaitingNetwork = activeWorkStatus?.isEnqueued == true
+    val workerIsEnqueuedOnline = activeWorkStatus?.isEnqueued == true &&
+        activeWorkStatus.phase != BatchArchiveWorker.PHASE_WAITING_NETWORK
+    val workerIsWaitingNetwork = activeWorkStatus?.phase == BatchArchiveWorker.PHASE_WAITING_NETWORK
     val isLiveActiveCard = item.status == ArchiveStatus.PROCESSING &&
         workerIsRunning &&
         activeWorkStatus.currentUrl == item.originalUrl
 
-    val processingStartMs = when {
-        isLiveActiveCard && activeWorkStatus.processingStartedMs > 0L ->
-            activeWorkStatus.processingStartedMs
-        item.status == ArchiveStatus.PROCESSING -> item.updatedAt
-        else -> 0L
-    }
+    // Use item.updatedAt consistently per card so parallel submissions never jump timers
+    val processingStartMs = if (item.status == ArchiveStatus.PROCESSING) item.updatedAt else 0L
 
     var elapsedSeconds by remember(item.id, item.status, processingStartMs, workerIsRunning) {
         mutableIntStateOf(
@@ -409,9 +408,14 @@ fun ArchiveQueueCard(
                             if (isActiveItem) {
                                 val liveLine = when {
                                     workerIsWaitingNetwork -> "Offline · auto-resumes"
+                                    workerIsEnqueuedOnline -> "Starting SPN2 pipeline…"
                                     !workerIsRunning -> "Paused · tap Start to resume"
                                     item.status == ArchiveStatus.PROCESSING -> {
-                                        val embeds = if (isLiveActiveCard) activeWorkStatus.embedsCaptured else 0
+                                        val embeds = if (isLiveActiveCard && activeWorkStatus.activeJobCount <= 1) {
+                                            activeWorkStatus.embedsCaptured
+                                        } else {
+                                            0
+                                        }
                                         val resSuffix = if (embeds > 0) " · $embeds res" else ""
                                         val timerPart = if (elapsedSeconds > 0) "${elapsedSeconds}s" else "sent"
                                         if (elapsedSeconds >= 45) {

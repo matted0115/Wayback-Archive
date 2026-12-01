@@ -333,12 +333,70 @@ class Spn2ApiClientParsingTest {
         assertTrue(result is Spn2PollResult.Success)
         val success = result as Spn2PollResult.Success
         assertEquals(
-            "https://web.archive.org/web/20261130120000if_/http://web.archive.org/screenshot/https://example.com/article",
+            "https://web.archive.org/web/20261130120000im_/http://web.archive.org/screenshot/https://example.com/article",
             success.screenshotUrl
         )
         assertEquals(
             "https://web.archive.org/web/20261130120000if_/shot.png",
             client.normalizeWaybackAssetUrl("/web/20261130120000if_/shot.png")
         )
+    }
+
+    @Test
+    fun parsePoll_wrapsRawSpn2ScreenshotWarcUriIntoPlayableImUrl() {
+        val body = """
+            {
+              "status": "success",
+              "original_url": "https://example.com/news",
+              "timestamp": "20261201120000",
+              "screenshot": "http://web.archive.org/screenshot/https://example.com/news"
+            }
+        """.trimIndent()
+        val result = client.parsePollResponse(200, body, "https://example.com/news")
+        assertTrue(result is Spn2PollResult.Success)
+        val success = result as Spn2PollResult.Success
+        assertEquals(
+            "https://web.archive.org/web/20261201120000im_/http://web.archive.org/screenshot/https://example.com/news",
+            success.screenshotUrl
+        )
+    }
+
+    @Test
+    fun resolveScreenshotUrl_healsBrokenLegacyAndEdgeCases() {
+        // Legacy broken https://web.archive.org/screenshot/... stored in Room before fix
+        assertEquals(
+            "https://web.archive.org/web/20261201120000im_/http://web.archive.org/screenshot/https://example.com/news",
+            Spn2ApiClient.resolveScreenshotUrl(
+                rawScreenshot = "https://web.archive.org/screenshot/https://example.com/news",
+                timestamp = "20261201120000",
+                originalUrl = "https://example.com/news"
+            )
+        )
+
+        // Relative /screenshot/... with missing timestamp uses Wayback wildcard '2im_'
+        assertEquals(
+            "https://web.archive.org/web/2im_/http://web.archive.org/screenshot/https://example.com/news",
+            Spn2ApiClient.resolveScreenshotUrl(
+                rawScreenshot = "/screenshot/https://example.com/news",
+                timestamp = null,
+                originalUrl = "https://example.com/news"
+            )
+        )
+
+        // Unmodified /web/{ts}/... upgraded to raw image 'im_' modifier
+        assertEquals(
+            "https://web.archive.org/web/20261201120000im_/http://web.archive.org/screenshot/https://example.com/news",
+            Spn2ApiClient.resolveScreenshotUrl(
+                rawScreenshot = "http://web.archive.org/web/20261201120000/http://web.archive.org/screenshot/https://example.com/news",
+                timestamp = "20261201120000"
+            )
+        )
+
+        // Sentinel and blank strings return null
+        assertNull(Spn2ApiClient.resolveScreenshotUrl(null))
+        assertNull(Spn2ApiClient.resolveScreenshotUrl(""))
+        assertNull(Spn2ApiClient.resolveScreenshotUrl("null"))
+        assertNull(Spn2ApiClient.resolveScreenshotUrl("false"))
+        assertNull(Spn2ApiClient.resolveScreenshotUrl("none"))
     }
 }

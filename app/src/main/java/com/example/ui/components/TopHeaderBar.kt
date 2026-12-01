@@ -78,7 +78,7 @@ import com.example.ui.theme.WaybackTheme
 import com.example.worker.BatchArchiveWorker
 import kotlinx.coroutines.delay
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlin.math.ceil
 
 @Composable
 fun TopHeaderBar(
@@ -509,14 +509,16 @@ fun LiveStatusStrip(
     }
 
     val phase = uiState.workStatus.phase
+    val isOfflinePhase = phase == BatchArchiveWorker.PHASE_WAITING_NETWORK
     val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
         phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
-        phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ||
-        uiState.workStatus.isEnqueued
+        isOfflinePhase
 
     val statusText = when {
-        uiState.workStatus.isEnqueued || phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ->
+        isOfflinePhase ->
             "Offline · auto-resumes"
+        uiState.workStatus.isEnqueued ->
+            "Starting SPN2 pipeline…"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
             "Rate limit (429) · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
@@ -552,7 +554,24 @@ fun LiveStatusStrip(
         else -> ext.queuedSlate
     }
 
-    val percentText = "${(uiState.progressFraction * 100f).roundToInt()}%"
+    val percentText = "${uiState.progressPercent}%"
+    val remainingPending = uiState.queuedCount + uiState.workingCount
+    val etaLabel = remember(uiState.workStatus.isRunning, uiState.workStatus.urlsPerMinute, remainingPending) {
+        if (!uiState.workStatus.isRunning || remainingPending <= 0 || uiState.workStatus.urlsPerMinute < 0.25f) {
+            null
+        } else {
+            val etaMinutes = remainingPending.toFloat() / uiState.workStatus.urlsPerMinute
+            when {
+                etaMinutes < 1f -> "~${ceil(etaMinutes * 60f).toInt().coerceAtLeast(5)}s"
+                etaMinutes < 60f -> "~${ceil(etaMinutes).toInt()}m"
+                else -> {
+                    val hrs = (etaMinutes / 60f).toInt()
+                    val mins = (etaMinutes % 60f).toInt()
+                    if (mins > 0) "~${hrs}h${mins}m" else "~${hrs}h"
+                }
+            }
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -643,8 +662,15 @@ fun LiveStatusStrip(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        if (uiState.totalCount > 0) {
+                            HudMicroBadge(
+                                text = "${uiState.resolvedCount}/${uiState.totalCount}",
+                                accent = if (uiState.resolvedCount >= uiState.totalCount) ext.emeraldAccent else ext.textMuted
+                            )
+                        }
+
                         if (uiState.workStatus.isRunning && uiState.workStatus.availableSlots >= 0) {
                             val slots = uiState.workStatus.availableSlots
                             val slotAccent = if (slots > 0) ext.cyanAccent else ext.amberAccent
@@ -666,7 +692,12 @@ fun LiveStatusStrip(
                             )
                         }
 
-                        if (uiState.settings.captureScreenshot) {
+                        if (etaLabel != null) {
+                            HudMicroBadge(
+                                text = etaLabel,
+                                accent = ext.indigoAccent
+                            )
+                        } else if (uiState.settings.captureScreenshot) {
                             Surface(
                                 shape = CircleShape,
                                 color = ext.violetContainer.copy(alpha = 0.85f),

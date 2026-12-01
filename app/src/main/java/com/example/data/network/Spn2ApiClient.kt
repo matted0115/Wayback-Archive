@@ -351,9 +351,11 @@ class Spn2ApiClient {
             // Official SPN2 option: captures a full-page PNG screenshot returned in job status
             formBuilder.add("capture_screenshot", "1")
         }
-        if (delayWbAvailability) {
+        if (delayWbAvailability && !captureScreenshot) {
             // Official SPN2 batch optimization: avoids blocking on immediate CDX index publication
             // so server capture slots turn over significantly faster.
+            // Automatically bypassed when captureScreenshot is enabled so the PNG indexes immediately
+            // and never returns HTTP 404 when previewed or opened right after capture.
             formBuilder.add("delay_wb_availability", "1")
         }
         if (captureOutlinks) {
@@ -672,7 +674,11 @@ class Spn2ApiClient {
             originalUrl = resolvedUrl,
             status = rawStatus,
             snapshotUrl = snapUrl,
-            screenshotUrl = normalizeWaybackAssetUrl(parsed.screenshot),
+            screenshotUrl = resolveScreenshotUrl(
+                rawScreenshot = parsed.screenshot,
+                timestamp = ts,
+                originalUrl = resolvedUrl
+            ),
             timestamp = ts,
             embedsCount = parsed.counters?.embeds ?: 0,
             outlinksCount = parsed.counters?.outlinks ?: 0,
@@ -935,7 +941,11 @@ class Spn2ApiClient {
             "success" -> {
                 val timestamp = parsed.timestamp?.takeIf { it.isNotBlank() }
                 val resolvedUrl = parsed.originalUrl?.takeIf { it.isNotBlank() } ?: originalUrl
-                val screenshotUrl = normalizeWaybackAssetUrl(parsed.screenshot)
+                val screenshotUrl = resolveScreenshotUrl(
+                    rawScreenshot = parsed.screenshot,
+                    timestamp = timestamp,
+                    originalUrl = resolvedUrl
+                )
                 if (timestamp != null) {
                     val snapshotUrl = "$WAYBACK_WEB_BASE_URL/$timestamp/$resolvedUrl"
                     Spn2PollResult.Success(
@@ -1086,6 +1096,76 @@ class Spn2ApiClient {
         private const val MIME_JSON = "application/json"
         private const val NO_CACHE_VALUE = "no-cache, no-store"
         private const val USER_AGENT = "WaybackBatch-Android/1.0 (SPN2)"
+
+        private val WAYBACK_WEB_PLAYBACK_REGEX = Regex(
+            "^(?:https?://web\\.archive\\.org)?/web/(\\d{1,14}|\\*)([a-z]{2}_)?/(.+)$",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * Resolves any Wayback SPN2 `screenshot` value into a directly playable HTTPS raw PNG URL.
+         *
+         * SPN2 `/save/status` returns the synthetic WARC record URI:
+         *   `http://web.archive.org/screenshot/https://example.com/page`
+         * Requesting that URI directly on `web.archive.org` returns HTTP 404 ("Not Found").
+         * Wrapping it in Wayback's `/web/{timestamp}im_/` image-playback route serves the real PNG
+         * cleanly for both in-app Coil rendering and external browser viewing.
+         */
+        fun resolveScreenshotUrl(
+            rawScreenshot: String?,
+            timestamp: String? = null,
+            originalUrl: String? = null
+        ): String? {
+            val trimmed = rawScreenshot?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase(Locale.ROOT)
+            if (lower == "null" || lower == "false" || lower == "none" || lower == "undefined") {
+                return null
+            }
+
+            val cleanTs = timestamp?.trim()?.filter { it.isDigit() }?.take(14)?.takeIf { it.length >= 8 }
+            val playbackTs = cleanTs ?: "2"
+
+            // Case 1: Already a Wayback /web/{ts}[mod]/... playback URL (full or relative)
+            val webMatch = WAYBACK_WEB_PLAYBACK_REGEX.matchEntire(trimmed)
+            if (webMatch != null) {
+                val tsPart = webMatch.groupValues[1].ifBlank { playbackTs }
+                val modPart = webMatch.groupValues[2].lowercase(Locale.ROOT)
+                var targetPart = webMatch.groupValues[3]
+                if (targetPart.startsWith("https://web.archive.org/screenshot/", ignoreCase = true)) {
+                    targetPart = "http://web.archive.org/screenshot/" +
+                        targetPart.substring("https://web.archive.org/screenshot/".length)
+                }
+                val effectiveMod = if (modPart == "im_" || modPart == "id_") modPart else "im_"
+                return "https://web.archive.org/web/${tsPart}${effectiveMod}/$targetPart"
+            }
+
+            // Case 2: Raw SPN2 synthetic WARC screenshot URI (`http(s)://web.archive.org/screenshot/...` or `/screenshot/...`)
+            val screenshotBody = when {
+                trimmed.startsWith("http://web.archive.org/screenshot/", ignoreCase = true) ->
+                    trimmed.substring("http://web.archive.org/screenshot/".length).trim()
+                trimmed.startsWith("https://web.archive.org/screenshot/", ignoreCase = true) ->
+                    trimmed.substring("https://web.archive.org/screenshot/".length).trim()
+                trimmed.startsWith("/screenshot/", ignoreCase = true) ->
+                    trimmed.substring("/screenshot/".length).trim()
+                else -> null
+            }
+            if (screenshotBody != null) {
+                val resolvedTarget = screenshotBody.ifEmpty { originalUrl?.trim().orEmpty() }
+                if (resolvedTarget.isEmpty()) return null
+                return "https://web.archive.org/web/${playbackTs}im_/http://web.archive.org/screenshot/$resolvedTarget"
+            }
+
+            // Case 3: Any other direct HTTPS/HTTP or relative web.archive.org asset URL
+            return when {
+                trimmed.startsWith("https://") -> trimmed
+                trimmed.startsWith("http://web.archive.org/") ->
+                    trimmed.replaceFirst("http://", "https://")
+                trimmed.startsWith("http://") -> trimmed
+                trimmed.startsWith("/") -> "https://web.archive.org$trimmed"
+                else -> null
+            }
+        }
 
         private val RETRYABLE_STATUS_EXT_CODES = setOf(
             "error:user-session-limit",

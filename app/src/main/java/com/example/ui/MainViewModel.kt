@@ -58,6 +58,7 @@ enum class HistoryFilter(val label: String) {
     ALL("All"),
     WORKING("Active"),
     SUCCESSFUL("Saved"),
+    SCREENSHOTS("Shots"),
     FAILED("Failed"),
     QUEUED("Queued")
 }
@@ -138,6 +139,7 @@ data class MainUiState(
         it.status == ArchiveStatus.SUBMITTING || it.status == ArchiveStatus.PROCESSING
     }
     val archivedCount: Int get() = allItems.count { it.status == ArchiveStatus.ARCHIVED }
+    val screenshotCount: Int get() = allItems.count { !it.screenshotUrl.isNullOrBlank() }
     val failedCount: Int get() = allItems.count { it.status == ArchiveStatus.FAILED }
     val resolvedCount: Int get() = archivedCount + failedCount
     val hasPendingWork: Boolean get() = queuedCount > 0 || workingCount > 0
@@ -145,7 +147,11 @@ data class MainUiState(
     val progressFraction: Float
         get() = if (totalCount == 0) 0f else (resolvedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
     val progressPercent: Int
-        get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+        get() = when {
+            totalCount <= 0 -> 0
+            resolvedCount >= totalCount -> 100
+            else -> ((resolvedCount * 100) / totalCount).coerceIn(0, 99)
+        }
 }
 
 private data class LocalEditorState(
@@ -242,6 +248,7 @@ class MainViewModel(
                     HistoryFilter.WORKING ->
                         item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
                     HistoryFilter.SUCCESSFUL -> item.status == ArchiveStatus.ARCHIVED
+                    HistoryFilter.SCREENSHOTS -> !item.screenshotUrl.isNullOrBlank()
                     HistoryFilter.FAILED -> item.status == ArchiveStatus.FAILED
                     HistoryFilter.QUEUED -> item.status == ArchiveStatus.QUEUED
                 }
@@ -995,6 +1002,14 @@ class MainViewModel(
         }
         viewModelScope.launch {
             val deleted = repository.deleteByIds(idsToDelete)
+            val remainingPending = repository.countByStatus(ArchiveStatus.QUEUED) +
+                repository.countByStatus(ArchiveStatus.SUBMITTING) +
+                repository.countByStatus(ArchiveStatus.PROCESSING)
+            if (remainingPending == 0 && uiState.value.isBatchActive) {
+                cancelledByUser = true
+                settingsStore.setPaused(false)
+                workCoordinator.cancel()
+            }
             localState.update {
                 it.copy(
                     isHistorySelectionMode = false,
@@ -1153,6 +1168,12 @@ class MainViewModel(
 
     suspend fun buildExportText(): String = ExportFormatter.toPlainText(repository.getAllSnapshot())
 
+    fun getSavedSnapshotsText(): String {
+        return uiState.value.allItems
+            .filter { it.status == ArchiveStatus.ARCHIVED && !it.snapshotUrl.isNullOrBlank() }
+            .joinToString("\n") { it.snapshotUrl.orEmpty() }
+    }
+
     fun startBatch() {
         viewModelScope.launch {
             if (!credentialsStore.current().isConfigured) {
@@ -1176,6 +1197,11 @@ class MainViewModel(
     fun pauseBatch() {
         viewModelScope.launch {
             settingsStore.setPaused(true)
+            val status = uiState.value.workStatus
+            if (!status.isRunning && status.isEnqueued) {
+                cancelledByUser = true
+                workCoordinator.cancel()
+            }
             _events.emit(UiEvent.Snackbar("Pausing batch…"))
         }
     }

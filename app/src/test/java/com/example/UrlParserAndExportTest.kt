@@ -128,6 +128,7 @@ class UrlParserAndExportTest {
                 originalUrl = "https://example.com/page",
                 status = ArchiveStatus.ARCHIVED,
                 snapshotUrl = "https://web.archive.org/web/20261127120000/https://example.com/page",
+                screenshotUrl = "http://web.archive.org/screenshot/https://example.com/page",
                 timestamp = "20261127120000"
             ),
             ArchiveItemEntity(
@@ -138,13 +139,16 @@ class UrlParserAndExportTest {
             )
         )
 
+        val expectedShot = "https://web.archive.org/web/20261127120000im_/http://web.archive.org/screenshot/https://example.com/page"
         val csv = ExportFormatter.toCsv(items)
-        assertTrue(csv.startsWith("status,original_url,snapshot_url,timestamp,error_message"))
+        assertTrue(csv.startsWith("status,original_url,snapshot_url,screenshot_url,timestamp,error_message"))
         assertTrue(csv.contains("\"https://web.archive.org/web/20261127120000/https://example.com/page\""))
+        assertTrue(csv.contains("\"$expectedShot\""))
         assertTrue(csv.contains("\"'=CMD() blocked\""))
 
         val txt = ExportFormatter.toPlainText(items)
         assertTrue(txt.contains("[ARCHIVED] https://example.com/page"))
+        assertTrue(txt.contains("Screenshot: $expectedShot"))
         assertTrue(txt.contains("[FAILED]   https://example.org/fail"))
     }
 }

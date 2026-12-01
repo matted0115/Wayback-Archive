@@ -159,9 +159,9 @@ fun CredentialsBottomSheet(
                         onOpenS3Portal()
                     }
                     .testTag("s3_portal_link"),
-                shape = RoundedCornerShape(14.dp),
-                color = ext.surfaceElevated,
-                border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.3f))
+                shape = RoundedCornerShape(16.dp),
+                color = ext.surfaceGlass,
+                border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.36f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -263,7 +263,7 @@ fun CredentialsBottomSheet(
                                     secretKey = pasted
                                 }
                             },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentPaste,
@@ -274,7 +274,7 @@ fun CredentialsBottomSheet(
                         }
                         IconButton(
                             onClick = { showSecret = !showSecret },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = if (showSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,

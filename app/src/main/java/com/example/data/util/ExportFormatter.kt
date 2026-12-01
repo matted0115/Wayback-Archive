@@ -2,6 +2,7 @@ package com.example.data.util
 
 import com.example.data.local.ArchiveItemEntity
 import com.example.data.model.ArchiveStatus
+import com.example.data.network.Spn2ApiClient
 
 object ExportFormatter {
 
@@ -9,13 +10,18 @@ object ExportFormatter {
         val sb = StringBuilder()
         sb.appendLine("status,original_url,snapshot_url,screenshot_url,timestamp,error_message")
         items.forEach { item ->
+            val resolvedScreenshot = Spn2ApiClient.resolveScreenshotUrl(
+                rawScreenshot = item.screenshotUrl,
+                timestamp = item.timestamp,
+                originalUrl = item.originalUrl
+            ).orEmpty()
             sb.append(csvEscape(item.status.name))
             sb.append(',')
             sb.append(csvEscape(item.originalUrl))
             sb.append(',')
             sb.append(csvEscape(item.snapshotUrl.orEmpty()))
             sb.append(',')
-            sb.append(csvEscape(item.screenshotUrl.orEmpty()))
+            sb.append(csvEscape(resolvedScreenshot))
             sb.append(',')
             sb.append(csvEscape(item.timestamp.orEmpty()))
             sb.append(',')
@@ -32,10 +38,15 @@ object ExportFormatter {
         items.forEach { item ->
             when (item.status) {
                 ArchiveStatus.ARCHIVED -> {
+                    val resolvedScreenshot = Spn2ApiClient.resolveScreenshotUrl(
+                        rawScreenshot = item.screenshotUrl,
+                        timestamp = item.timestamp,
+                        originalUrl = item.originalUrl
+                    )
                     sb.appendLine("[ARCHIVED] ${item.originalUrl}")
                     sb.appendLine("  Snapshot:   ${item.snapshotUrl.orEmpty()}")
-                    if (!item.screenshotUrl.isNullOrBlank()) {
-                        sb.appendLine("  Screenshot: ${item.screenshotUrl}")
+                    if (!resolvedScreenshot.isNullOrBlank()) {
+                        sb.appendLine("  Screenshot: $resolvedScreenshot")
                     }
                 }
                 ArchiveStatus.FAILED -> {
