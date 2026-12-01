@@ -104,8 +104,10 @@ import com.example.ui.components.SideModeRail
 import com.example.ui.components.ThumbControlDock
 import com.example.ui.components.ToolsView
 import com.example.ui.components.TopHeaderBar
-import com.example.ui.components.WaybackOrbitalHeroOverlay
 import com.example.ui.theme.WaybackTheme
+import com.example.worker.BatchArchiveWorker
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -322,6 +324,14 @@ fun WaybackBatchScreen(
         }
     }
 
+    val handleShareUrl: (String) -> Unit = { url ->
+        val shared = shareExternalText(context, url)
+        if (!shared) {
+            copyToClipboard(context, url)
+            viewModel.notifyMessage("Copied to clipboard", isSuccess = true)
+        }
+    }
+
     val launchImportFile: () -> Unit = {
         importDocumentLauncher.launch(
             arrayOf(
@@ -332,12 +342,53 @@ fun WaybackBatchScreen(
         )
     }
 
+    val isWarningGlow = uiState.isBatchActive && (
+        uiState.workStatus.phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
+            uiState.workStatus.phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
+            uiState.workStatus.phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ||
+            uiState.workStatus.isEnqueued
+        )
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
         val isLandscapeOrWide = maxWidth >= 600.dp && maxWidth > maxHeight
+
+        // Subtle atmospheric OLED top prism wash (pure #000000 everywhere below)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val primaryGlow = when {
+                isWarningGlow -> ext.amberAccent.copy(alpha = 0.12f)
+                uiState.isBatchActive -> ext.cyanAccent.copy(alpha = 0.14f)
+                else -> ext.indigoAccent.copy(alpha = 0.10f)
+            }
+            val secondaryGlow = when {
+                isWarningGlow -> ext.amberAccent.copy(alpha = 0.05f)
+                uiState.isBatchActive -> ext.emeraldAccent.copy(alpha = 0.09f)
+                else -> ext.cyanAccent.copy(alpha = 0.07f)
+            }
+            val r1 = size.width * 0.78f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow, Color.Transparent),
+                    center = Offset(size.width * 0.20f, -r1 * 0.25f),
+                    radius = r1
+                ),
+                radius = r1,
+                center = Offset(size.width * 0.20f, -r1 * 0.25f)
+            )
+            val r2 = size.width * 0.68f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow, Color.Transparent),
+                    center = Offset(size.width * 0.88f, -r2 * 0.20f),
+                    radius = r2
+                ),
+                radius = r2,
+                center = Offset(size.width * 0.88f, -r2 * 0.20f)
+            )
+        }
 
         Row(
             modifier = Modifier
@@ -364,7 +415,7 @@ fun WaybackBatchScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (!isLandscapeOrWide) Modifier.widthIn(max = 680.dp) else Modifier),
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = {
                         SnackbarHost(
@@ -445,6 +496,10 @@ fun WaybackBatchScreen(
                                             viewModel.selectTab(AppTab.TOOLS)
                                         },
                                         onOpenSettings = viewModel::openSettingsSheet,
+                                        onToggleCaptureScreenshot = viewModel::setCaptureScreenshot,
+                                        onToggleCaptureOutlinks = viewModel::setCaptureOutlinks,
+                                        onToggleStripTracking = viewModel::setStripTrackingParams,
+                                        onToggleDelayWbAvailability = viewModel::setDelayWbAvailability,
                                         onStartBatch = startBatchWithNotificationCheck,
                                         onPauseBatch = viewModel::pauseBatch,
                                         onResumeBatch = startBatchWithNotificationCheck,
@@ -533,6 +588,7 @@ fun WaybackBatchScreen(
             onDismiss = viewModel::dismissItemDetail,
             onCopyUrl = handleCopyUrl,
             onOpenUrl = handleOpenUrl,
+            onShareUrl = handleShareUrl,
             onRetryItem = viewModel::retrySingleItem,
             onRemoveItem = viewModel::removeItem,
             onCopyJobId = handleCopyJobId
@@ -559,6 +615,9 @@ fun WaybackBatchScreen(
             onConcurrencyChanged = viewModel::setMaxConcurrency,
             onApplySpeedPreset = viewModel::applySpeedPreset,
             onSmartAutoPaceChanged = viewModel::setSmartAutoPace,
+            onCaptureScreenshotChanged = viewModel::setCaptureScreenshot,
+            onDelayWbAvailabilityChanged = viewModel::setDelayWbAvailability,
+            onCaptureErrorPagesChanged = viewModel::setCaptureErrorPages,
             onStripTrackingParamsChanged = viewModel::setStripTrackingParams,
             onCaptureOutlinksChanged = viewModel::setCaptureOutlinks,
             onSkipFirstArchiveChanged = viewModel::setSkipFirstArchive,
@@ -665,6 +724,10 @@ private fun ArchiveWorkspaceView(
     onImportFile: () -> Unit,
     onOpenToolsCdx: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleCaptureScreenshot: (Boolean) -> Unit,
+    onToggleCaptureOutlinks: (Boolean) -> Unit,
+    onToggleStripTracking: (Boolean) -> Unit,
+    onToggleDelayWbAvailability: (Boolean) -> Unit,
     onStartBatch: () -> Unit,
     onPauseBatch: () -> Unit,
     onResumeBatch: () -> Unit,
@@ -704,6 +767,10 @@ private fun ArchiveWorkspaceView(
                     onAddUrls = onAddUrls,
                     onImportFile = onImportFile,
                     onOpenSettings = onOpenSettings,
+                    onToggleCaptureScreenshot = onToggleCaptureScreenshot,
+                    onToggleCaptureOutlinks = onToggleCaptureOutlinks,
+                    onToggleStripTracking = onToggleStripTracking,
+                    onToggleDelayWbAvailability = onToggleDelayWbAvailability,
                     onStartBatch = onStartBatch,
                     onPauseBatch = onPauseBatch,
                     onResumeBatch = onResumeBatch,
@@ -945,6 +1012,10 @@ private fun ArchiveWorkspaceView(
                 onAddUrls = onAddUrls,
                 onImportFile = onImportFile,
                 onOpenSettings = onOpenSettings,
+                onToggleCaptureScreenshot = onToggleCaptureScreenshot,
+                onToggleCaptureOutlinks = onToggleCaptureOutlinks,
+                onToggleStripTracking = onToggleStripTracking,
+                onToggleDelayWbAvailability = onToggleDelayWbAvailability,
                 onStartBatch = onStartBatch,
                 onPauseBatch = onPauseBatch,
                 onResumeBatch = onResumeBatch,
@@ -966,6 +1037,10 @@ private fun ArchiveDockOrSelectionBar(
     onAddUrls: () -> Unit,
     onImportFile: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleCaptureScreenshot: (Boolean) -> Unit,
+    onToggleCaptureOutlinks: (Boolean) -> Unit,
+    onToggleStripTracking: (Boolean) -> Unit,
+    onToggleDelayWbAvailability: (Boolean) -> Unit,
     onStartBatch: () -> Unit,
     onPauseBatch: () -> Unit,
     onResumeBatch: () -> Unit,
@@ -1062,6 +1137,10 @@ private fun ArchiveDockOrSelectionBar(
                 onAddUrls = onAddUrls,
                 onImportFile = onImportFile,
                 onOpenSettings = onOpenSettings,
+                onToggleCaptureScreenshot = onToggleCaptureScreenshot,
+                onToggleCaptureOutlinks = onToggleCaptureOutlinks,
+                onToggleStripTracking = onToggleStripTracking,
+                onToggleDelayWbAvailability = onToggleDelayWbAvailability,
                 onStartBatch = onStartBatch,
                 onPauseBatch = onPauseBatch,
                 onResumeBatch = onResumeBatch,
@@ -1292,19 +1371,41 @@ private fun EmptyQueueState(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (compact) 118.dp else 156.dp),
-            shape = RoundedCornerShape(22.dp),
+                .height(if (compact) 124.dp else 172.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        ext.cyanAccent.copy(alpha = 0.40f),
+                        ext.specularEdge,
+                        ext.violetAccent.copy(alpha = 0.30f)
+                    )
+                )
+            )
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_archive_vault_1795825104661),
-                    contentDescription = "Wayback archive vault artwork",
+                    painter = painterResource(id = R.drawable.img_prism_vault_hero_1796111699396),
+                    contentDescription = "Wayback obsidian prism artwork",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.42f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
                 )
                 Box(
                     modifier = Modifier
@@ -1312,20 +1413,33 @@ private fun EmptyQueueState(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.08f),
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.86f)
+                                    Color.Transparent,
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
                                 )
                             )
                         )
                 )
-                WaybackOrbitalHeroOverlay(modifier = Modifier.fillMaxSize())
 
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .padding(horizontal = 18.dp, vertical = 15.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ext.cyanContainer.copy(alpha = 0.80f),
+                        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "SPN2 BURST ENGINE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = ext.cyanAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (hasHistoryItems) "Queue Clear" else stringResource(R.string.empty_queue_title),
                         style = MaterialTheme.typography.titleLarge,
@@ -1336,7 +1450,7 @@ private fun EmptyQueueState(
                         text = if (hasHistoryItems) {
                             "$archivedCount archived · $failedCount failed in History"
                         } else {
-                            "Paste URLs or import a .txt list to start archiving"
+                            "Paste URLs or import a .txt list — burst archiving & screenshots ready"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1375,7 +1489,7 @@ private fun EmptyQueueState(
             HeroQuickPill(
                 icon = Icons.Rounded.TravelExplore,
                 label = "CDX Check",
-                accent = ext.amberAccent,
+                accent = ext.violetAccent,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenToolsCdx()
@@ -1398,9 +1512,14 @@ private fun HeroQuickPill(
     Surface(
         onClick = onClick,
         modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = ext.surfaceObsidian,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+        shape = RoundedCornerShape(15.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(accent.copy(alpha = 0.42f), ext.hairlineBorder)
+            )
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -1417,7 +1536,7 @@ private fun HeroQuickPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
@@ -1444,6 +1563,19 @@ private fun openExternalUrl(context: Context, url: String): Boolean {
     val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return runCatching {
         context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}
+
+private fun shareExternalText(context: Context, text: String): Boolean {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    val chooser = Intent.createChooser(sendIntent, "Share Wayback Snapshot")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching {
+        context.startActivity(chooser)
         true
     }.getOrDefault(false)
 }

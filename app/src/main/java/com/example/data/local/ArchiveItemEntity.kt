@@ -16,6 +16,7 @@ data class ArchiveItemEntity(
     val status: ArchiveStatus = ArchiveStatus.QUEUED,
     val jobId: String? = null,
     val snapshotUrl: String? = null,
+    val screenshotUrl: String? = null,
     val timestamp: String? = null,
     val errorMessage: String? = null,
     val retryCount: Int = 0,

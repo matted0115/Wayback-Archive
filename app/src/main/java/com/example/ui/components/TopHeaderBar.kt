@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
@@ -51,8 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -60,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.AppTab
 import com.example.ui.HistoryFilter
@@ -69,6 +78,7 @@ import com.example.ui.theme.WaybackTheme
 import com.example.worker.BatchArchiveWorker
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun TopHeaderBar(
@@ -81,12 +91,50 @@ fun TopHeaderBar(
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
 
+    val activeOptionsCount = remember(uiState.settings) {
+        listOf(
+            uiState.settings.captureScreenshot,
+            uiState.settings.captureOutlinks,
+            uiState.settings.stripTrackingParams,
+            uiState.settings.skipRecentlyArchived
+        ).count { it }
+    }
+
+    val headerSubtitle = remember(
+        uiState.activeTab,
+        uiState.isBatchActive,
+        uiState.workStatus.availableSlots,
+        uiState.workStatus.urlsPerMinute,
+        uiState.queuedCount,
+        uiState.archivedCount,
+        uiState.totalCount
+    ) {
+        when (uiState.activeTab) {
+            AppTab.ARCHIVE -> when {
+                uiState.isBatchActive && uiState.workStatus.urlsPerMinute > 0.1f ->
+                    "SPN2 Burst · ${String.format(Locale.US, "%.1f", uiState.workStatus.urlsPerMinute)}/min"
+                uiState.isBatchActive && uiState.workStatus.availableSlots >= 0 ->
+                    "SPN2 Live · ${uiState.workStatus.availableSlots} slots open"
+                uiState.isBatchActive -> "SPN2 Engine · Active"
+                uiState.queuedCount > 0 -> "${uiState.queuedCount} queued · Ready to archive"
+                uiState.archivedCount > 0 -> "${uiState.archivedCount} snapshots archived"
+                else -> "SPN2 High-Speed Archiver"
+            }
+            AppTab.HISTORY -> if (uiState.totalCount > 0) {
+                "${uiState.totalCount} records · ${uiState.archivedCount} archived"
+            } else {
+                "Local Archive Vault"
+            }
+            AppTab.TOOLS -> "CDX Index & Live Server Monitor"
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
-            .padding(horizontal = if (compact) 16.dp else 20.dp)
+            .padding(horizontal = if (compact) 16.dp else 18.dp)
             .padding(
                 top = if (compact) 6.dp else 10.dp,
                 bottom = if (compact) 4.dp else 6.dp
@@ -97,31 +145,55 @@ fun TopHeaderBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AnimatedContent(
-                targetState = uiState.activeTab,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
-                label = "header_title",
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
                 modifier = Modifier.weight(1f)
-            ) { tab ->
-                Text(
-                    text = when (tab) {
-                        AppTab.ARCHIVE -> stringResource(R.string.app_name)
-                        AppTab.HISTORY -> stringResource(R.string.tab_history)
-                        AppTab.TOOLS -> stringResource(R.string.tab_tools)
-                    },
-                    style = if (compact) {
-                        MaterialTheme.typography.headlineSmall
-                    } else {
-                        MaterialTheme.typography.headlineMedium
-                    },
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            ) {
+                PrismBrandEmblem(
+                    isActive = uiState.isBatchActive,
+                    size = if (compact) 32.dp else 36.dp
                 )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = uiState.activeTab,
+                        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
+                        label = "header_title"
+                    ) { tab ->
+                        Text(
+                            text = when (tab) {
+                                AppTab.ARCHIVE -> stringResource(R.string.app_name)
+                                AppTab.HISTORY -> stringResource(R.string.tab_history)
+                                AppTab.TOOLS -> stringResource(R.string.tab_tools)
+                            },
+                            style = if (compact) {
+                                MaterialTheme.typography.titleLarge
+                            } else {
+                                MaterialTheme.typography.headlineSmall
+                            },
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = headerSubtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = if (uiState.isBatchActive) JetBrainsMonoFamily else MaterialTheme.typography.labelSmall.fontFamily
+                        ),
+                        color = if (uiState.isBatchActive) ext.cyanAccent.copy(alpha = 0.90f) else ext.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -135,15 +207,17 @@ fun TopHeaderBar(
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("api_credentials_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = ext.surfaceObsidian,
+                    shape = RoundedCornerShape(15.dp),
+                    color = ext.surfaceGlass,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (uiState.credentials.isConfigured) {
-                            ext.hairlineBorder
-                        } else {
-                            ext.amberAccent.copy(alpha = 0.65f)
-                        }
+                        brush = Brush.verticalGradient(
+                            colors = if (uiState.credentials.isConfigured) {
+                                listOf(ext.specularEdge, ext.hairlineBorder)
+                            } else {
+                                listOf(ext.amberAccent.copy(alpha = 0.78f), ext.amberAccent.copy(alpha = 0.30f))
+                            }
+                        )
                     )
                 ) {
                     Row(
@@ -164,41 +238,70 @@ fun TopHeaderBar(
                             imageVector = Icons.Rounded.Key,
                             contentDescription = stringResource(R.string.credentials_button_desc),
                             tint = if (uiState.credentials.isConfigured) ext.cyanAccent else ext.amberAccent,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Text(
                             text = if (uiState.credentials.isConfigured) "Keys" else "Set Keys",
                             style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
 
-                val hasActiveOptions = uiState.settings.stripTrackingParams ||
-                    uiState.settings.captureOutlinks ||
-                    uiState.settings.skipRecentlyArchived
-                Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenSettings()
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("engine_settings_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = ext.surfaceObsidian,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (hasActiveOptions) ext.cyanAccent.copy(alpha = 0.5f) else ext.hairlineBorder
-                    )
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = stringResource(R.string.settings_button_desc),
-                            tint = if (hasActiveOptions) ext.cyanAccent else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
+                Box {
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenSettings()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("engine_settings_button"),
+                        shape = RoundedCornerShape(15.dp),
+                        color = if (activeOptionsCount > 0) ext.cyanContainer.copy(alpha = 0.55f) else ext.surfaceGlass,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                colors = if (activeOptionsCount > 0) {
+                                    listOf(ext.cyanAccent.copy(alpha = 0.65f), ext.cyanAccent.copy(alpha = 0.22f))
+                                } else {
+                                    listOf(ext.specularEdge, ext.hairlineBorder)
+                                }
+                            )
                         )
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = stringResource(R.string.settings_button_desc),
+                                tint = if (activeOptionsCount > 0) ext.cyanAccent else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (activeOptionsCount > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ext.cyanAccent,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 3.dp, y = (-3).dp)
+                                .size(17.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = activeOptionsCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -254,8 +357,113 @@ fun TopHeaderBar(
 }
 
 /**
- * Ultra-clean, single-strip live batch status HUD (~54dp) that shows live submission/rate-limit
- * status, throughput, and tappable Archived / Failed counts without cramping the URL queue.
+ * Geometric Obsidian Prism brand emblem rendered cleanly via Compose [Canvas].
+ */
+@Composable
+private fun PrismBrandEmblem(
+    isActive: Boolean,
+    size: androidx.compose.ui.unit.Dp
+) {
+    val ext = WaybackTheme.extendedColors
+    val pulseAlpha = if (isActive) {
+        val infinite = rememberInfiniteTransition(label = "emblem_pulse")
+        val anim by infinite.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1_100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "emblem_glow"
+        )
+        anim
+    } else {
+        0.55f
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    ext.cyanAccent.copy(alpha = if (isActive) 0.8f else 0.45f),
+                    ext.violetAccent.copy(alpha = if (isActive) 0.65f else 0.25f)
+                )
+            )
+        ),
+        modifier = Modifier.size(size)
+    ) {
+        Canvas(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w / 2f
+            val cy = h / 2f
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ext.cyanAccent.copy(alpha = 0.24f * pulseAlpha),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = w * 0.62f
+                ),
+                radius = w * 0.62f,
+                center = Offset(cx, cy)
+            )
+
+            // Outer faceted crystal diamond
+            val diamond = Path().apply {
+                moveTo(cx, h * 0.16f)
+                lineTo(w * 0.82f, cy)
+                lineTo(cx, h * 0.84f)
+                lineTo(w * 0.18f, cy)
+                close()
+            }
+            drawPath(
+                path = diamond,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        ext.cyanAccent.copy(alpha = 0.26f),
+                        ext.emeraldAccent.copy(alpha = 0.18f),
+                        ext.violetAccent.copy(alpha = 0.24f)
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h)
+                )
+            )
+            drawPath(
+                path = diamond,
+                brush = Brush.linearGradient(
+                    colors = listOf(ext.cyanAccent, ext.emeraldAccent, ext.violetAccent),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h)
+                ),
+                style = Stroke(
+                    width = 1.6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+
+            // Inner specular prism ridge
+            drawLine(
+                color = Color.White.copy(alpha = 0.72f),
+                start = Offset(cx, h * 0.24f),
+                end = Offset(cx, h * 0.76f),
+                strokeWidth = 1.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/**
+ * Flagship Obsidian Glass Command Telemetry HUD:
+ * Pairs a compact 44dp [ArchiveTelemetryRing], live lane equalizer bars, open slot badge,
+ * throughput readout, and tappable Archived / Failed rolling counters in a single high-density card.
  */
 @Composable
 fun LiveStatusStrip(
@@ -274,14 +482,22 @@ fun LiveStatusStrip(
         label = "strip_progress"
     )
 
-    var liveRemainingSeconds by remember(uiState.workStatus.cooldownUntilMs) {
+    var liveRemainingSeconds by remember(uiState.workStatus.cooldownUntilMs, uiState.isBatchActive) {
         mutableIntStateOf(
-            ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis()) / 1000L)
-                .toInt()
-                .coerceAtLeast(0)
+            if (uiState.isBatchActive && uiState.workStatus.cooldownUntilMs > 0L) {
+                ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis()) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+            } else {
+                0
+            }
         )
     }
     LaunchedEffect(uiState.workStatus.cooldownUntilMs, uiState.isBatchActive) {
+        if (!uiState.isBatchActive || uiState.workStatus.cooldownUntilMs <= 0L) {
+            liveRemainingSeconds = 0
+            return@LaunchedEffect
+        }
         while (uiState.isBatchActive && uiState.workStatus.cooldownUntilMs > 0L) {
             val left = ((uiState.workStatus.cooldownUntilMs - System.currentTimeMillis() + 500L) / 1000L)
                 .toInt()
@@ -292,22 +508,6 @@ fun LiveStatusStrip(
         }
     }
 
-    val pulseAlpha = if (uiState.isBatchActive) {
-        val pulse = rememberInfiniteTransition(label = "strip_pulse")
-        val anim by pulse.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(800, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "strip_pulse_alpha"
-        )
-        anim
-    } else {
-        1f
-    }
-
     val phase = uiState.workStatus.phase
     val isWarningPhase = phase == BatchArchiveWorker.PHASE_RATE_LIMITED ||
         phase == BatchArchiveWorker.PHASE_WAITING_SLOT ||
@@ -316,29 +516,29 @@ fun LiveStatusStrip(
 
     val statusText = when {
         uiState.workStatus.isEnqueued || phase == BatchArchiveWorker.PHASE_WAITING_NETWORK ->
-            "Offline · auto-resumes on reconnect"
+            "Offline · auto-resumes"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_RATE_LIMITED && liveRemainingSeconds > 0 ->
-            "Rate limited (429) · ${liveRemainingSeconds}s"
+            "Rate limit (429) · ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_WAITING_SLOT && liveRemainingSeconds > 0 ->
-            "Slots busy · checking in ${liveRemainingSeconds}s"
+            "Slots busy · probe in ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_SUBMITTING -> {
             val updating = uiState.workingCount
-            if (updating > 0) "Submitting · $updating updating" else "Submitting…"
+            if (updating > 0) "Bursting · $updating active" else "Submitting burst…"
         }
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_PROCESSING -> {
             val updating = uiState.workStatus.activeJobCount.coerceAtLeast(uiState.workingCount).coerceAtLeast(1)
-            "$updating updating"
+            "$updating capturing live"
         }
         uiState.workStatus.isRunning && phase == BatchArchiveWorker.PHASE_COOLDOWN && liveRemainingSeconds > 0 ->
-            "Next in ${liveRemainingSeconds}s"
+            "Next burst in ${liveRemainingSeconds}s"
         uiState.workStatus.isRunning && uiState.workStatus.statusDetail.isNotBlank() ->
             uiState.workStatus.statusDetail
         uiState.settings.isPaused && uiState.hasPendingWork ->
-            "Paused · ${uiState.queuedCount} left"
+            "Paused · ${uiState.queuedCount} queued"
         uiState.totalCount > 0 && !uiState.hasPendingWork ->
-            "Done · ${uiState.archivedCount} archived"
+            "Batch complete · ${uiState.archivedCount} saved"
         else -> {
-            val paceText = if (uiState.settings.cooldownSeconds == 0) "Instant" else "${uiState.settings.cooldownSeconds}s"
+            val paceText = if (uiState.settings.cooldownSeconds == 0) "Burst 0s" else "${uiState.settings.cooldownSeconds}s pace"
             "${uiState.queuedCount} queued · $paceText"
         }
     }
@@ -352,106 +552,177 @@ fun LiveStatusStrip(
         else -> ext.queuedSlate
     }
 
+    val percentText = "${(uiState.progressFraction * 100f).roundToInt()}%"
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("live_status_strip"),
-        shape = RoundedCornerShape(18.dp),
-        color = ext.surfaceObsidian,
+        shape = RoundedCornerShape(20.dp),
+        color = ext.surfaceGlass,
         border = BorderStroke(
             width = 1.dp,
-            brush = Brush.horizontalGradient(
+            brush = Brush.linearGradient(
                 colors = when {
                     isWarningPhase && uiState.isBatchActive -> listOf(
-                        ext.amberAccent.copy(alpha = 0.55f),
+                        ext.amberAccent.copy(alpha = 0.65f),
                         ext.amberAccent.copy(alpha = 0.22f)
                     )
                     uiState.isBatchActive -> listOf(
-                        ext.cyanAccent.copy(alpha = 0.5f),
-                        ext.emeraldAccent.copy(alpha = 0.25f)
+                        ext.cyanAccent.copy(alpha = 0.62f),
+                        ext.emeraldAccent.copy(alpha = 0.34f),
+                        ext.violetAccent.copy(alpha = 0.26f)
                     )
-                    else -> listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
+                    else -> listOf(ext.specularEdge, ext.hairlineBorder)
                 }
             )
         )
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (uiState.isBatchActive) {
+                        Modifier.ambientRadialGlow(
+                            color = indicatorColor,
+                            alpha = 0.13f,
+                            centerXFraction = 0.14f,
+                            centerYFraction = 0.4f
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .alpha(if (uiState.isBatchActive) pulseAlpha else 1f)
-                        .clip(CircleShape)
-                        .background(indicatorColor)
+                ArchiveTelemetryRing(
+                    progress = uiState.progressFraction,
+                    percentText = percentText,
+                    isActive = uiState.isBatchActive,
+                    isWarning = isWarningPhase,
+                    size = 44.dp
                 )
 
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isWarningPhase && uiState.isBatchActive) {
-                        ext.amberAccent
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                if (uiState.workStatus.isRunning && uiState.workStatus.availableSlots >= 0) {
-                    val slots = uiState.workStatus.availableSlots
-                    val slotAccent = if (slots > 0) ext.cyanAccent else ext.amberAccent
-                    Surface(
-                        shape = CircleShape,
-                        color = slotAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, slotAccent.copy(alpha = 0.35f))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (slots > 0) "$slots free" else "0 free",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = slotAccent,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            text = statusText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isWarningPhase && uiState.isBatchActive) {
+                                ext.amberAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+
+                        if (uiState.isBatchActive) {
+                            LaneActivityVisualizer(
+                                activeLanes = uiState.workStatus.activeJobCount.coerceAtLeast(uiState.workingCount),
+                                maxLanes = uiState.settings.maxConcurrency.coerceIn(3, 5),
+                                isActive = true,
+                                isWarning = isWarningPhase
+                            )
+                        }
                     }
-                } else if (uiState.workStatus.isRunning && uiState.workStatus.urlsPerMinute > 0.1f) {
-                    Text(
-                        text = "${String.format(Locale.US, "%.1f", uiState.workStatus.urlsPerMinute)}/m",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                        color = ext.cyanAccent
-                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (uiState.workStatus.isRunning && uiState.workStatus.availableSlots >= 0) {
+                            val slots = uiState.workStatus.availableSlots
+                            val slotAccent = if (slots > 0) ext.cyanAccent else ext.amberAccent
+                            HudMicroBadge(
+                                text = "$slots free",
+                                accent = slotAccent
+                            )
+                        }
+
+                        if (uiState.workStatus.isRunning && uiState.workStatus.urlsPerMinute > 0.1f) {
+                            HudMicroBadge(
+                                text = "${String.format(Locale.US, "%.1f", uiState.workStatus.urlsPerMinute)}/m",
+                                accent = ext.emeraldAccent
+                            )
+                        } else if (!uiState.workStatus.isRunning) {
+                            HudMicroBadge(
+                                text = "${uiState.settings.maxConcurrency}x lanes",
+                                accent = ext.queuedSlate
+                            )
+                        }
+
+                        if (uiState.settings.captureScreenshot) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ext.violetContainer.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, ext.violetAccent.copy(alpha = 0.42f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoCamera,
+                                        contentDescription = null,
+                                        tint = ext.violetAccent,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = "Shot",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = ext.violetAccent
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Tappable compact outcome chips (Archived & Failed)
-                CompactOutcomeChip(
-                    count = uiState.archivedCount,
-                    label = "Saved",
-                    accent = ext.emeraldAccent,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onJumpToHistoryFilter(HistoryFilter.SUCCESSFUL)
-                    }
-                )
-
-                if (uiState.failedCount > 0) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     CompactOutcomeChip(
-                        count = uiState.failedCount,
-                        label = "Fail",
-                        accent = ext.coralError,
+                        count = uiState.archivedCount,
+                        label = "Saved",
+                        accent = ext.emeraldAccent,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onJumpToHistoryFilter(HistoryFilter.FAILED)
+                            onJumpToHistoryFilter(HistoryFilter.SUCCESSFUL)
                         }
                     )
+
+                    if (uiState.failedCount > 0) {
+                        CompactOutcomeChip(
+                            count = uiState.failedCount,
+                            label = "Fail",
+                            accent = ext.coralError,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onJumpToHistoryFilter(HistoryFilter.FAILED)
+                            }
+                        )
+                    }
                 }
             }
 
@@ -459,7 +730,7 @@ fun LiveStatusStrip(
             if (uiState.isBatchActive) {
                 ActiveCaptureShimmerBar(
                     accentColor = indicatorColor,
-                    secondaryColor = ext.emeraldAccent
+                    secondaryColor = if (isWarningPhase) ext.amberAccent else ext.emeraldAccent
                 )
             } else {
                 Box(
@@ -474,13 +745,36 @@ fun LiveStatusStrip(
                             .fillMaxHeight()
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(ext.cyanAccent, ext.emeraldAccent)
+                                    colors = listOf(ext.cyanAccent, ext.emeraldAccent, ext.violetAccent)
                                 )
                             )
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HudMicroBadge(
+    text: String,
+    accent: Color
+) {
+    Surface(
+        shape = CircleShape,
+        color = accent.copy(alpha = 0.13f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp
+            ),
+            color = accent,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -495,20 +789,32 @@ private fun CompactOutcomeChip(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (count > 0) accent.copy(alpha = 0.14f) else ext.surfaceElevated,
+        color = if (count > 0) accent.copy(alpha = 0.15f) else ext.surfaceElevated,
         border = BorderStroke(
             width = 1.dp,
-            color = if (count > 0) accent.copy(alpha = 0.35f) else ext.hairlineBorder
+            color = if (count > 0) accent.copy(alpha = 0.38f) else ext.hairlineBorder
         )
     ) {
-        Text(
-            text = "$count $label",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = if (count > 0) accent else ext.textMuted,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            AnimatedCounterText(
+                count = count,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = if (count > 0) accent else ext.textMuted
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Medium
+                ),
+                color = if (count > 0) accent.copy(alpha = 0.90f) else ext.textMuted
+            )
+        }
     }
 }

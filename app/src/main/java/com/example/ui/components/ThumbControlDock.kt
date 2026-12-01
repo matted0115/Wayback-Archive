@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -10,6 +11,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,20 +25,23 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,9 +52,12 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -70,6 +79,10 @@ fun ThumbControlDock(
     onAddUrls: () -> Unit,
     onImportFile: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleCaptureScreenshot: (Boolean) -> Unit,
+    onToggleCaptureOutlinks: (Boolean) -> Unit,
+    onToggleStripTracking: (Boolean) -> Unit,
+    onToggleDelayWbAvailability: (Boolean) -> Unit,
     onStartBatch: () -> Unit,
     onPauseBatch: () -> Unit,
     onResumeBatch: () -> Unit,
@@ -81,23 +94,20 @@ fun ThumbControlDock(
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
     val detectedCount = uiState.detectedInputUrls.size
-    val hasActiveBadges = uiState.settings.stripTrackingParams ||
-        uiState.settings.captureOutlinks ||
-        uiState.settings.skipRecentlyArchived
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPadding),
-        shape = RoundedCornerShape(22.dp),
-        color = ext.surfaceObsidian,
+        shape = RoundedCornerShape(24.dp),
+        color = ext.surfaceGlass,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
                 colors = if (uiState.isBatchActive) {
-                    listOf(ext.cyanAccent.copy(alpha = 0.42f), ext.hairlineBorder)
+                    listOf(ext.cyanAccent.copy(alpha = 0.55f), ext.hairlineBorder)
                 } else {
-                    listOf(ext.hairlineBorderStrong, ext.hairlineBorder)
+                    listOf(ext.specularEdge, ext.hairlineBorder)
                 }
             )
         )
@@ -105,58 +115,102 @@ fun ThumbControlDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (uiState.isBatchActive) {
+                        Modifier.ambientRadialGlow(
+                            color = ext.cyanAccent,
+                            alpha = 0.08f,
+                            centerXFraction = 0.5f,
+                            centerYFraction = 0.0f
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Subtle option badges ONLY when optional filters are turned on
-            AnimatedVisibility(
-                visible = hasActiveBadges,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+            // One-tap Quick Feature Strip: Screenshot, Fast Index, Outlinks, Clean URLs, Speed Preset
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (uiState.settings.captureOutlinks) {
-                        OptionActiveBadge(
-                            icon = Icons.Rounded.AccountTree,
-                            text = "Outlinks",
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSettings()
-                            },
-                            testTag = "outlinks_active_pill"
-                        )
-                    }
-                    if (uiState.settings.stripTrackingParams) {
-                        OptionActiveBadge(
-                            icon = Icons.Rounded.FilterAlt,
-                            text = if (uiState.cleanedTrackingCount > 0) {
-                                "Clean (${uiState.cleanedTrackingCount})"
-                            } else {
-                                "Clean URLs"
-                            },
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSettings()
-                            },
-                            testTag = "tracking_cleaner_active_pill"
-                        )
-                    }
-                    if (uiState.settings.skipRecentlyArchived) {
-                        OptionActiveBadge(
-                            icon = Icons.Rounded.Tune,
-                            text = "Skip 24h",
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSettings()
-                            },
-                            testTag = "skip_recent_active_pill"
-                        )
-                    }
+                QuickFeatureTogglePill(
+                    icon = Icons.Rounded.PhotoCamera,
+                    label = "Screenshot",
+                    active = uiState.settings.captureScreenshot,
+                    activeColor = ext.violetAccent,
+                    activeContainer = ext.violetContainer,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleCaptureScreenshot(!uiState.settings.captureScreenshot)
+                    },
+                    testTag = "quick_toggle_screenshot"
+                )
+
+                QuickFeatureTogglePill(
+                    icon = Icons.Rounded.Bolt,
+                    label = "Fast Index",
+                    active = uiState.settings.delayWbAvailability,
+                    activeColor = ext.emeraldAccent,
+                    activeContainer = ext.emeraldContainer,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleDelayWbAvailability(!uiState.settings.delayWbAvailability)
+                    },
+                    testTag = "quick_toggle_fast_index"
+                )
+
+                QuickFeatureTogglePill(
+                    icon = Icons.Rounded.AccountTree,
+                    label = "Outlinks",
+                    active = uiState.settings.captureOutlinks,
+                    activeColor = ext.cyanAccent,
+                    activeContainer = ext.cyanContainer,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleCaptureOutlinks(!uiState.settings.captureOutlinks)
+                    },
+                    testTag = "outlinks_active_pill"
+                )
+
+                QuickFeatureTogglePill(
+                    icon = Icons.Rounded.FilterAlt,
+                    label = if (uiState.settings.stripTrackingParams && uiState.cleanedTrackingCount > 0) {
+                        "Clean (${uiState.cleanedTrackingCount})"
+                    } else {
+                        "Clean URLs"
+                    },
+                    active = uiState.settings.stripTrackingParams,
+                    activeColor = ext.cyanAccent,
+                    activeContainer = ext.cyanContainer,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleStripTracking(!uiState.settings.stripTrackingParams)
+                    },
+                    testTag = "tracking_cleaner_active_pill"
+                )
+
+                val speedLabel = if (uiState.settings.cooldownSeconds == 0) {
+                    "Burst · ${uiState.settings.maxConcurrency}x"
+                } else {
+                    "${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"
                 }
+                QuickFeatureTogglePill(
+                    icon = Icons.Rounded.Speed,
+                    label = speedLabel,
+                    active = false,
+                    activeColor = ext.cyanAccent,
+                    activeContainer = ext.cyanContainer,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSettings()
+                    },
+                    testTag = "quick_speed_pill"
+                )
             }
 
             // Compact Row 1: URL input (inline Paste/Clear) + Import .txt button right beside it
@@ -185,7 +239,7 @@ fun ThumbControlDock(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     maxLines = 3,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(15.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background,
@@ -224,7 +278,7 @@ fun ThumbControlDock(
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 color = ext.surfaceElevated,
-                                border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                                border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.28f)),
                                 modifier = Modifier
                                     .padding(end = 5.dp)
                                     .height(34.dp)
@@ -262,7 +316,7 @@ fun ThumbControlDock(
                     modifier = Modifier
                         .size(52.dp)
                         .testTag("import_file_button"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(15.dp),
                     color = ext.surfaceElevated,
                     border = BorderStroke(1.dp, ext.hairlineBorderStrong)
                 ) {
@@ -305,7 +359,7 @@ fun ThumbControlDock(
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("add_urls_button"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(15.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ext.emeraldAccent,
                         contentColor = MaterialTheme.colorScheme.onSecondary
@@ -360,7 +414,7 @@ fun ThumbControlDock(
                                     .weight(1f)
                                     .height(50.dp)
                                     .testTag("pause_batch_button"),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ext.amberAccent,
                                     contentColor = MaterialTheme.colorScheme.onTertiary
@@ -387,7 +441,7 @@ fun ThumbControlDock(
                                 modifier = Modifier
                                     .height(50.dp)
                                     .testTag("cancel_batch_button"),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = ext.coralError
@@ -408,33 +462,18 @@ fun ThumbControlDock(
                         }
 
                         TransportMode.PAUSED -> {
-                            Button(
+                            LuminousPrimaryActionButton(
+                                icon = Icons.Rounded.PlayArrow,
+                                label = "${stringResource(R.string.resume_batch_action)} (${uiState.queuedCount})",
+                                enabled = true,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onResumeBatch()
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("resume_batch_button"),
-                                shape = RoundedCornerShape(15.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ext.cyanAccent,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "${stringResource(R.string.resume_batch_action)} (${uiState.queuedCount})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                                    .testTag("resume_batch_button")
+                            )
 
                             OutlinedButton(
                                 onClick = {
@@ -444,7 +483,7 @@ fun ThumbControlDock(
                                 modifier = Modifier
                                     .height(50.dp)
                                     .testTag("cancel_paused_button"),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = ext.coralError
@@ -460,40 +499,22 @@ fun ThumbControlDock(
 
                         TransportMode.IDLE -> {
                             val canStart = uiState.queuedCount > 0 || uiState.workingCount > 0
-                            Button(
+                            LuminousPrimaryActionButton(
+                                icon = Icons.Rounded.PlayArrow,
+                                label = if (canStart) {
+                                    "${stringResource(R.string.start_batch_action)} · ${uiState.queuedCount + uiState.workingCount}"
+                                } else {
+                                    stringResource(R.string.start_batch_action)
+                                },
+                                enabled = canStart,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onStartBatch()
                                 },
-                                enabled = canStart,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("start_batch_button"),
-                                shape = RoundedCornerShape(15.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ext.cyanAccent,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    disabledContainerColor = ext.surfaceElevated,
-                                    disabledContentColor = ext.textMuted
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (canStart) {
-                                        "${stringResource(R.string.start_batch_action)} · ${uiState.queuedCount + uiState.workingCount}"
-                                    } else {
-                                        stringResource(R.string.start_batch_action)
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                                    .testTag("start_batch_button")
+                            )
                         }
                     }
 
@@ -507,8 +528,8 @@ fun ThumbControlDock(
                             modifier = Modifier
                                 .height(50.dp)
                                 .testTag("retry_failed_button"),
-                            shape = RoundedCornerShape(15.dp),
-                            color = ext.amberContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(16.dp),
+                            color = ext.amberContainer.copy(alpha = 0.65f),
                             border = BorderStroke(1.dp, ext.amberAccent.copy(alpha = 0.55f))
                         ) {
                             Row(
@@ -537,6 +558,65 @@ fun ThumbControlDock(
     }
 }
 
+@Composable
+private fun LuminousPrimaryActionButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(50.dp),
+        shape = shape,
+        color = Color.Transparent,
+        border = if (!enabled) BorderStroke(1.dp, ext.hairlineBorder) else null
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .clip(shape)
+                .background(
+                    brush = if (enabled) {
+                        Brush.horizontalGradient(
+                            colors = listOf(ext.cyanAccent, ext.emeraldAccent)
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            colors = listOf(ext.surfaceElevated, ext.surfaceElevated)
+                        )
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) MaterialTheme.colorScheme.onPrimary else ext.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (enabled) MaterialTheme.colorScheme.onPrimary else ext.textMuted
+                )
+            }
+        }
+    }
+}
+
 private enum class TransportMode {
     IDLE,
     RUNNING,
@@ -544,35 +624,54 @@ private enum class TransportMode {
 }
 
 @Composable
-private fun OptionActiveBadge(
+private fun QuickFeatureTogglePill(
     icon: ImageVector,
-    text: String,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    activeContainer: Color,
     onClick: () -> Unit,
     testTag: String
 ) {
     val ext = WaybackTheme.extendedColors
+    val bgColor by animateColorAsState(
+        targetValue = if (active) activeContainer.copy(alpha = 0.85f) else ext.surfaceElevated,
+        label = "quick_pill_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) activeColor.copy(alpha = 0.58f) else ext.hairlineBorderStrong,
+        label = "quick_pill_border"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "quick_pill_fg"
+    )
+
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = ext.cyanContainer,
-        border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)),
-        modifier = Modifier.testTag(testTag)
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .height(34.dp)
+            .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = ext.cyanAccent,
-                modifier = Modifier.size(12.dp)
+                tint = fgColor,
+                modifier = Modifier.size(13.dp)
             )
             Text(
-                text = text,
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = ext.cyanAccent
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = fgColor
             )
         }
     }

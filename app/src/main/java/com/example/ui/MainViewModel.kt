@@ -722,7 +722,8 @@ class MainViewModel(
                     syncedTotal += repository.syncCompletedServerJob(
                         jobId = task.jobId,
                         snapshotUrl = task.snapshotUrl.orEmpty(),
-                        timestamp = task.timestamp.orEmpty()
+                        timestamp = task.timestamp.orEmpty(),
+                        screenshotUrl = task.screenshotUrl
                     )
                 }
 
@@ -769,7 +770,8 @@ class MainViewModel(
                 repository.syncCompletedServerJob(
                     jobId = snapshot.jobId,
                     snapshotUrl = snapshot.snapshotUrl,
-                    timestamp = snapshot.timestamp.orEmpty()
+                    timestamp = snapshot.timestamp.orEmpty(),
+                    screenshotUrl = snapshot.screenshotUrl
                 )
             }
             toolsState.update {
@@ -1230,6 +1232,14 @@ class MainViewModel(
                 )
             }
             repository.deleteById(id)
+            val remainingPending = repository.countByStatus(ArchiveStatus.QUEUED) +
+                repository.countByStatus(ArchiveStatus.SUBMITTING) +
+                repository.countByStatus(ArchiveStatus.PROCESSING)
+            if (remainingPending == 0 && uiState.value.isBatchActive) {
+                cancelledByUser = true
+                settingsStore.setPaused(false)
+                workCoordinator.cancel()
+            }
         }
     }
 
@@ -1375,6 +1385,24 @@ class MainViewModel(
     fun setSmartAutoPace(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.setSmartAutoPace(enabled)
+        }
+    }
+
+    fun setCaptureScreenshot(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setCaptureScreenshot(enabled)
+        }
+    }
+
+    fun setDelayWbAvailability(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setDelayWbAvailability(enabled)
+        }
+    }
+
+    fun setCaptureErrorPages(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setCaptureErrorPages(enabled)
         }
     }
 

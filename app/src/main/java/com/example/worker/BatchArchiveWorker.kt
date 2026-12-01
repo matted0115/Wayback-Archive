@@ -25,6 +25,8 @@ import com.example.data.network.Spn2PollResult
 import com.example.data.network.Spn2SubmitResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -161,7 +163,20 @@ class BatchArchiveWorker(
                 )
             )
 
-            restoreResumableJobs(state, stateMutex, computeTrackedCeiling(bootSettings))
+            // Boot-time slot probe + job restoration in parallel so free SPN2 slots are known at t=0ms
+            coroutineScope {
+                val bootSlotDeferred = async {
+                    container.spn2ApiClient.getUserSlotStatus(credentials)
+                }
+                restoreResumableJobs(state, stateMutex, computeTrackedCeiling(bootSettings))
+                val bootSlots = bootSlotDeferred.await()
+                if (bootSlots?.available != null) {
+                    stateMutex.withLock {
+                        state.serverAvailableSlots = bootSlots.available
+                        state.lastSlotCheckAtMs = System.currentTimeMillis()
+                    }
+                }
+            }
 
             coroutineScope {
                 val submitJob = launch {
@@ -325,8 +340,8 @@ class BatchArchiveWorker(
                 )
             }
 
-            val queuedCandidates = repository.getQueuedBatch(limit = 32)
-            val readyCandidate = queuedCandidates.firstOrNull { candidate ->
+            val queuedCandidates = repository.getQueuedBatch(limit = 40)
+            val readyCandidates = queuedCandidates.filter { candidate ->
                 candidate.id !in snap.activeIds && (snap.notBeforeSnapshot[candidate.id] ?: 0L) <= now
             }
 
@@ -335,48 +350,96 @@ class BatchArchiveWorker(
                     return
                 }
                 emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
-                withTimeoutOrNull(1_000L) { submitterWake.receive() }
+                withTimeoutOrNull(850L) { submitterWake.receive() }
                 continue
             }
 
             val waitTargetMs = when {
-                snap.trackedCount >= snap.effectiveCeiling -> now + 1_000L
+                snap.trackedCount >= snap.effectiveCeiling -> now + 900L
                 snap.nextAllowedMs > now -> snap.nextAllowedMs
-                readyCandidate == null -> {
+                readyCandidates.isEmpty() -> {
                     val earliestRetry = queuedCandidates
                         .filter { it.id !in snap.activeIds }
                         .mapNotNull { snap.notBeforeSnapshot[it.id] }
                         .filter { it > now }
                         .minOrNull()
-                    earliestRetry ?: (now + 800L)
+                    earliestRetry ?: (now + 700L)
                 }
                 else -> 0L
             }
 
             if (waitTargetMs > now) {
                 emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
-                val sleepMs = (waitTargetMs - now).coerceIn(100L, 1_800L)
+                val sleepMs = (waitTargetMs - now).coerceIn(80L, 1_500L)
                 withTimeoutOrNull(sleepMs) { submitterWake.receive() }
                 continue
             }
 
-            val candidate = readyCandidate ?: continue
-            if (!repository.exists(candidate.id)) continue
+            // Parallel Burst Slot-Filler: when SPN2 has multiple free slots (or Instant 0s mode
+            // with clean history), dispatch up to 3 POST /save requests in one RTT instead of
+            // waiting serially for each network round-trip!
+            val roomLeft = (snap.effectiveCeiling - snap.trackedCount).coerceAtLeast(1)
+            val burstLimit = stateMutex.withLock {
+                val avail = state.serverAvailableSlots
+                when {
+                    activeSettings.captureOutlinks -> 1
+                    state.consecutiveRateLimits > 0 || state.consecutiveSlotWaits > 0 -> 1
+                    activeSettings.cooldownSeconds == 0 -> {
+                        val slotCap = if (avail != null && avail > 0) avail else MAX_PARALLEL_BURST
+                        minOf(MAX_PARALLEL_BURST, roomLeft, slotCap).coerceAtLeast(1)
+                    }
+                    activeSettings.smartAutoPace && avail != null && avail >= 2 -> {
+                        minOf(2, roomLeft, avail).coerceAtLeast(1)
+                    }
+                    else -> 1
+                }
+            }
 
-            repository.markSubmitting(candidate.id)
+            val dispatchBatch = readyCandidates
+                .take(burstLimit)
+                .filter { repository.exists(it.id) }
+            if (dispatchBatch.isEmpty()) continue
+
+            dispatchBatch.forEach { repository.markSubmitting(it.id) }
             stateMutex.withLock {
                 state.isSubmittingNow = true
-                state.latestSubmittedUrl = candidate.originalUrl
+                state.latestSubmittedUrl = dispatchBatch.last().originalUrl
             }
             emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
 
-            val submitResult = apiClient.submitUrl(
-                url = candidate.originalUrl,
-                credentials = credentialsStore.current(),
-                captureOutlinks = activeSettings.captureOutlinks,
-                skipFirstArchive = activeSettings.skipFirstArchive,
-                skipRecentlyArchived = activeSettings.skipRecentlyArchived
-            )
+            val creds = credentialsStore.current()
+            val resultsWithCandidates = if (dispatchBatch.size == 1) {
+                val single = dispatchBatch.first()
+                listOf(
+                    single to apiClient.submitUrl(
+                        url = single.originalUrl,
+                        credentials = creds,
+                        captureOutlinks = activeSettings.captureOutlinks,
+                        skipFirstArchive = activeSettings.skipFirstArchive,
+                        skipRecentlyArchived = activeSettings.skipRecentlyArchived,
+                        captureScreenshot = activeSettings.captureScreenshot,
+                        delayWbAvailability = activeSettings.delayWbAvailability,
+                        captureErrorPages = activeSettings.captureErrorPages
+                    )
+                )
+            } else {
+                coroutineScope {
+                    dispatchBatch.map { item ->
+                        async {
+                            item to apiClient.submitUrl(
+                                url = item.originalUrl,
+                                credentials = creds,
+                                captureOutlinks = activeSettings.captureOutlinks,
+                                skipFirstArchive = activeSettings.skipFirstArchive,
+                                skipRecentlyArchived = activeSettings.skipRecentlyArchived,
+                                captureScreenshot = activeSettings.captureScreenshot,
+                                delayWbAvailability = activeSettings.delayWbAvailability,
+                                captureErrorPages = activeSettings.captureErrorPages
+                            )
+                        }
+                    }.awaitAll()
+                }
+            }
 
             val afterSubmitMs = System.currentTimeMillis()
             stateMutex.withLock {
@@ -384,19 +447,21 @@ class BatchArchiveWorker(
                 state.lastSubmitAtMs = afterSubmitMs
             }
 
-            handleSubmitOutcome(
-                state = state,
-                stateMutex = stateMutex,
-                stopResult = stopResult,
-                updaterWake = updaterWake,
-                candidate = candidate,
-                submitResult = submitResult,
-                afterSubmitMs = afterSubmitMs,
-                activeSettings = activeSettings,
-                userGapMs = userGapMs,
-                minAllowedGapMs = minAllowedGapMs,
-                effectiveGapMs = snap.effectiveGapMs
-            )
+            for ((candidate, submitResult) in resultsWithCandidates) {
+                handleSubmitOutcome(
+                    state = state,
+                    stateMutex = stateMutex,
+                    stopResult = stopResult,
+                    updaterWake = updaterWake,
+                    candidate = candidate,
+                    submitResult = submitResult,
+                    afterSubmitMs = afterSubmitMs,
+                    activeSettings = activeSettings,
+                    userGapMs = userGapMs,
+                    minAllowedGapMs = minAllowedGapMs,
+                    effectiveGapMs = snap.effectiveGapMs
+                )
+            }
 
             emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
         }
@@ -603,7 +668,9 @@ class BatchArchiveWorker(
             val activeSettings = settingsStore.current()
             if (activeSettings.isPaused) return
 
-            pruneDeletedTrackedJobs(state, stateMutex)
+            if (pruneDeletedTrackedJobs(state, stateMutex)) {
+                submitterWake.trySend(Unit)
+            }
 
             if (!hasInternetCapability()) {
                 stopResult.compareAndSet(null, Result.retry())
@@ -841,7 +908,8 @@ class BatchArchiveWorker(
                     repository.markArchived(
                         id = job.itemId,
                         snapshotUrl = pollResult.snapshotUrl,
-                        timestamp = pollResult.timestamp
+                        timestamp = pollResult.timestamp,
+                        screenshotUrl = pollResult.screenshotUrl
                     )
                 }
                 stateMutex.withLock {
@@ -994,7 +1062,7 @@ class BatchArchiveWorker(
         }
     }
 
-    private suspend fun pruneDeletedTrackedJobs(state: PipelineState, stateMutex: Mutex) {
+    private suspend fun pruneDeletedTrackedJobs(state: PipelineState, stateMutex: Mutex): Boolean {
         val repository = container.archiveRepository
         val snapshot = stateMutex.withLock { state.trackedJobs.toList() }
         val toRemove = mutableListOf<TrackedJob>()
@@ -1022,7 +1090,9 @@ class BatchArchiveWorker(
                     state.itemNotBeforeMs.remove(id)
                 }
             }
+            return true
         }
+        return false
     }
 
     private suspend fun handlePausedExit(state: PipelineState, stateMutex: Mutex): Result {
@@ -1478,41 +1548,42 @@ class BatchArchiveWorker(
         const val PHASE_COMPLETED = "COMPLETED"
 
         private const val POLL_BATCH_CHUNK_SIZE = 25
-        private const val INITIAL_POLL_DELAY_MS = 2_500L
-        private const val FAST_POLL_INTERVAL_MS = 3_000L
-        private const val STEADY_POLL_INTERVAL_MS = 5_000L
-        private const val POLL_COALESCE_WINDOW_MS = 1_200L
+        private const val INITIAL_POLL_DELAY_MS = 1_800L
+        private const val FAST_POLL_INTERVAL_MS = 2_200L
+        private const val STEADY_POLL_INTERVAL_MS = 4_000L
+        private const val POLL_COALESCE_WINDOW_MS = 1_100L
         private const val FAST_POLL_WINDOW_MS = 25_000L
-        private const val MID_FLIGHT_RECOVERY_MS = 45_000L
+        private const val MID_FLIGHT_RECOVERY_MS = 40_000L
         private const val MID_FLIGHT_RECOVERY_OUTLINKS_MS = 110_000L
         private const val MAX_POLL_DURATION_MS = 120_000L
         private const val MAX_POLL_DURATION_OUTLINKS_MS = 210_000L
-        private const val TRANSIENT_POLL_RETRY_DELAY_MS = 3_500L
-        private const val MIN_NOTIF_REFRESH_MS = 4_500L
-        private const val MIN_PROGRESS_REFRESH_MS = 1_200L
+        private const val TRANSIENT_POLL_RETRY_DELAY_MS = 3_000L
+        private const val MIN_NOTIF_REFRESH_MS = 4_000L
+        private const val MIN_PROGRESS_REFRESH_MS = 1_000L
         private const val THROUGHPUT_WINDOW_MS = 180_000L
 
         // Background live slot probing (never delays submission!)
-        private const val FAST_SLOT_PROBE_INTERVAL_MS = 2_500L
-        private const val STEADY_SLOT_PROBE_INTERVAL_MS = 6_000L
-        private const val MAX_SLOT_WAIT_MS = 3_500L
+        private const val FAST_SLOT_PROBE_INTERVAL_MS = 1_800L
+        private const val STEADY_SLOT_PROBE_INTERVAL_MS = 5_000L
+        private const val MAX_SLOT_WAIT_MS = 2_500L
+        private const val MAX_PARALLEL_BURST = 3
 
         // Generous local tracking buffer: open SPN2 server slots are filled immediately
         // even before earlier `/save/status` polls report completion!
-        private const val SMART_TRACKED_CEILING = 24
-        private const val HARD_MAX_TRACKED = 40
+        private const val SMART_TRACKED_CEILING = 28
+        private const val HARD_MAX_TRACKED = 48
         private const val MAX_OUTLINKS_TRACKED = 4
 
         // Fast zero-waste submission pacing (backs off ONLY on real HTTP 429)
-        private const val SMART_INITIAL_GAP_MS = 600L
-        private const val SMART_FLOOR_GAP_MS = 400L
-        private const val SMART_RATE_LIMIT_FLOOR_MS = 2_200L
-        private const val SMART_MAX_LEARNED_GAP_MS = 8_000L
+        private const val SMART_INITIAL_GAP_MS = 350L
+        private const val SMART_FLOOR_GAP_MS = 200L
+        private const val SMART_RATE_LIMIT_FLOOR_MS = 1_800L
+        private const val SMART_MAX_LEARNED_GAP_MS = 7_000L
         private const val CLEAN_SUBMITS_FOR_SPEEDUP = 3
 
         private const val MAX_CONSECUTIVE_POLL_TRANSIENT = 4
         private const val MAX_ITEM_ATTEMPTS = 4
-        private const val MAX_BACKOFF_SECONDS = 40
+        private const val MAX_BACKOFF_SECONDS = 35
         private const val RESUMABLE_JOB_MAX_AGE_MS = 4 * 60 * 1_000L
         private const val RECENT_SNAPSHOT_WINDOW_MS = 90 * 60 * 1_000L
         private const val SNAPSHOT_CLOCK_SKEW_MS = 2 * 60 * 1_000L

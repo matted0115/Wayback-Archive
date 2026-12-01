@@ -120,6 +120,7 @@ interface ArchiveItemDao {
         UPDATE archive_items
         SET status = :status,
             snapshotUrl = :snapshotUrl,
+            screenshotUrl = COALESCE(:screenshotUrl, screenshotUrl),
             timestamp = :timestamp,
             errorMessage = NULL,
             updatedAt = :updatedAt
@@ -130,6 +131,7 @@ interface ArchiveItemDao {
         id: Long,
         snapshotUrl: String,
         timestamp: String,
+        screenshotUrl: String? = null,
         status: ArchiveStatus = ArchiveStatus.ARCHIVED,
         updatedAt: Long = System.currentTimeMillis()
     )
@@ -139,6 +141,7 @@ interface ArchiveItemDao {
         UPDATE archive_items
         SET status = :archived,
             snapshotUrl = :snapshotUrl,
+            screenshotUrl = COALESCE(:screenshotUrl, screenshotUrl),
             timestamp = :timestamp,
             errorMessage = NULL,
             updatedAt = :updatedAt
@@ -150,6 +153,7 @@ interface ArchiveItemDao {
         jobId: String,
         snapshotUrl: String,
         timestamp: String,
+        screenshotUrl: String? = null,
         archived: ArchiveStatus = ArchiveStatus.ARCHIVED,
         updatedAt: Long = System.currentTimeMillis()
     ): Int

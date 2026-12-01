@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
@@ -59,14 +60,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -102,19 +108,30 @@ fun ArchiveQueueCard(
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
     val isActiveItem = item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
+    val hasScreenshot = !item.screenshotUrl.isNullOrBlank()
 
-    val cardBorderColor = when {
-        selectionMode && isSelected -> ext.cyanAccent.copy(alpha = 0.82f)
-        isActiveItem -> ext.cyanAccent.copy(alpha = 0.45f)
-        item.status == ArchiveStatus.ARCHIVED -> ext.emeraldAccent.copy(alpha = 0.22f)
-        item.status == ArchiveStatus.FAILED -> ext.coralError.copy(alpha = 0.30f)
-        else -> ext.hairlineBorder
+    val cardBorderBrush = when {
+        selectionMode && isSelected -> Brush.verticalGradient(
+            listOf(ext.cyanAccent.copy(alpha = 0.85f), ext.cyanAccent.copy(alpha = 0.40f))
+        )
+        isActiveItem -> Brush.verticalGradient(
+            listOf(ext.cyanAccent.copy(alpha = 0.52f), ext.hairlineBorder)
+        )
+        item.status == ArchiveStatus.ARCHIVED -> Brush.verticalGradient(
+            listOf(ext.emeraldAccent.copy(alpha = 0.34f), ext.hairlineBorder)
+        )
+        item.status == ArchiveStatus.FAILED -> Brush.verticalGradient(
+            listOf(ext.coralError.copy(alpha = 0.38f), ext.hairlineBorder)
+        )
+        else -> Brush.verticalGradient(
+            listOf(ext.specularEdge.copy(alpha = 0.12f), ext.hairlineBorder)
+        )
     }
 
     val cardSurfaceColor = if (selectionMode && isSelected) {
-        ext.cyanContainer.copy(alpha = 0.30f)
+        ext.cyanContainer.copy(alpha = 0.32f)
     } else {
-        ext.surfaceObsidian
+        ext.surfaceGlass
     }
 
     val accentStripeColor = when {
@@ -162,7 +179,19 @@ fun ArchiveQueueCard(
         SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()).format(Date(item.updatedAt))
     }
 
-    val cardShape = RoundedCornerShape(18.dp)
+    val primaryTextColor = MaterialTheme.colorScheme.onSurface
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val mutedTextColor = ext.textMuted
+    val styledUrl = remember(item.originalUrl, primaryTextColor, secondaryTextColor, mutedTextColor) {
+        formatUrlWithDomainHighlight(
+            url = item.originalUrl,
+            schemeColor = mutedTextColor,
+            hostColor = primaryTextColor,
+            pathColor = secondaryTextColor
+        )
+    }
+
+    val cardShape = RoundedCornerShape(19.dp)
 
     Surface(
         modifier = modifier
@@ -185,7 +214,7 @@ fun ArchiveQueueCard(
             .testTag("queue_card_${item.id}"),
         shape = cardShape,
         color = cardSurfaceColor,
-        border = BorderStroke(1.dp, cardBorderColor)
+        border = BorderStroke(1.dp, cardBorderBrush)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -196,7 +225,7 @@ fun ArchiveQueueCard(
                         if (isActiveItem && workerIsRunning) {
                             Modifier.ambientRadialGlow(
                                 color = if (item.status == ArchiveStatus.PROCESSING) ext.amberAccent else ext.cyanAccent,
-                                alpha = 0.11f,
+                                alpha = 0.12f,
                                 centerXFraction = 0.10f,
                                 centerYFraction = 0.25f
                             )
@@ -219,7 +248,7 @@ fun ArchiveQueueCard(
                         .padding(start = 13.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Clean top meta row: selection + subtle #index + status pill + timestamp + primary actions
+                    // Top meta row: selection + #index + status pill + screenshot badge + timestamp + actions
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -227,7 +256,7 @@ fun ArchiveQueueCard(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             if (selectionMode) {
@@ -267,6 +296,35 @@ fun ArchiveQueueCard(
                             }
 
                             StatusPill(status = item.status)
+
+                            if (hasScreenshot) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = ext.violetContainer.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, ext.violetAccent.copy(alpha = 0.42f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PhotoCamera,
+                                            contentDescription = "Screenshot captured",
+                                            tint = ext.violetAccent,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = "Shot",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = ext.violetAccent
+                                        )
+                                    }
+                                }
+                            }
 
                             if (showTimestamp) {
                                 Text(
@@ -326,14 +384,13 @@ fun ArchiveQueueCard(
                         }
                     }
 
-                    // Prominent original URL in crisp JetBrains Mono
+                    // Domain-highlighted URL in crisp JetBrains Mono
                     Text(
-                        text = item.originalUrl,
+                        text = styledUrl,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = JetBrainsMonoFamily,
                             lineHeight = 19.sp
                         ),
-                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 8.dp)
@@ -360,7 +417,7 @@ fun ArchiveQueueCard(
                                         if (elapsedSeconds >= 45) {
                                             "Verifying · $timerPart$resSuffix"
                                         } else {
-                                            "Updating · $timerPart$resSuffix"
+                                            "Capturing · $timerPart$resSuffix"
                                         }
                                     }
                                     else -> "Sending to Wayback…"
@@ -383,9 +440,9 @@ fun ArchiveQueueCard(
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onCopyJobId(jobId)
                                     },
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(9.dp),
                                     color = ext.surfaceElevated,
-                                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.25f)),
+                                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.28f)),
                                     modifier = Modifier
                                         .widthIn(max = 186.dp)
                                         .testTag("copy_job_id_${item.id}")
@@ -424,9 +481,9 @@ fun ArchiveQueueCard(
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenSnapshot(snapshotUrl)
                             },
-                            shape = RoundedCornerShape(12.dp),
-                            color = ext.emeraldContainer.copy(alpha = 0.42f),
-                            border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.22f)),
+                            shape = RoundedCornerShape(13.dp),
+                            color = ext.emeraldContainer.copy(alpha = 0.44f),
+                            border = BorderStroke(1.dp, ext.emeraldAccent.copy(alpha = 0.25f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(end = 8.dp)
@@ -489,8 +546,8 @@ fun ArchiveQueueCard(
                     AnimatedVisibility(visible = item.status == ArchiveStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = ext.coralErrorContainer.copy(alpha = 0.60f),
-                            border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.25f)),
+                            color = ext.coralErrorContainer.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.28f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(end = 8.dp)
@@ -518,6 +575,38 @@ fun ArchiveQueueCard(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+        }
+    }
+}
+
+private fun formatUrlWithDomainHighlight(
+    url: String,
+    schemeColor: Color,
+    hostColor: Color,
+    pathColor: Color
+): AnnotatedString = buildAnnotatedString {
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd <= 0) {
+        withStyle(SpanStyle(color = hostColor, fontWeight = FontWeight.Medium)) {
+            append(url)
+        }
+        return@buildAnnotatedString
+    }
+    val hostStart = schemeEnd + 3
+    val pathStart = url.indexOfAny(charArrayOf('/', '?', '#'), startIndex = hostStart)
+    withStyle(SpanStyle(color = schemeColor)) {
+        append(url.substring(0, hostStart))
+    }
+    if (pathStart == -1) {
+        withStyle(SpanStyle(color = hostColor, fontWeight = FontWeight.SemiBold)) {
+            append(url.substring(hostStart))
+        }
+    } else {
+        withStyle(SpanStyle(color = hostColor, fontWeight = FontWeight.SemiBold)) {
+            append(url.substring(hostStart, pathStart))
+        }
+        withStyle(SpanStyle(color = pathColor)) {
+            append(url.substring(pathStart))
         }
     }
 }
@@ -604,7 +693,7 @@ private fun StatusPill(status: ArchiveStatus) {
         Surface(
             shape = CircleShape,
             color = visuals.container.copy(alpha = 0.85f),
-            border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.28f))
+            border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.30f))
         ) {
             Row(
                 modifier = Modifier

@@ -48,6 +48,7 @@ data class Spn2StatusResponse(
     @Json(name = "exception") val exception: String? = null,
     @Json(name = "http_status") val httpStatus: Int? = null,
     @Json(name = "duration_sec") val durationSec: Double? = null,
+    @Json(name = "screenshot") val screenshot: String? = null,
     @Json(name = "counters") val counters: Spn2Counters? = null
 )
 
@@ -111,6 +112,7 @@ data class ServerTaskSnapshot(
     val originalUrl: String,
     val status: String,
     val snapshotUrl: String? = null,
+    val screenshotUrl: String? = null,
     val timestamp: String? = null,
     val embedsCount: Int = 0,
     val outlinksCount: Int = 0,
@@ -144,7 +146,12 @@ sealed interface Spn2SubmitResult {
 
 sealed interface Spn2PollResult {
     data class Pending(val embedsCount: Int = 0, val outlinksCount: Int = 0) : Spn2PollResult
-    data class Success(val snapshotUrl: String, val timestamp: String, val durationSec: Double? = null) : Spn2PollResult
+    data class Success(
+        val snapshotUrl: String,
+        val timestamp: String,
+        val durationSec: Double? = null,
+        val screenshotUrl: String? = null
+    ) : Spn2PollResult
     data class RateLimited(val retryAfterSeconds: Int?) : Spn2PollResult
     data class TransientFailure(val message: String) : Spn2PollResult
     data class RetryableJobError(val message: String) : Spn2PollResult
@@ -158,16 +165,16 @@ sealed interface CredentialsVerifyResult {
 
 class Spn2ApiClient {
 
-    // Tuned OkHttp pool & dispatcher so up to 10-12 parallel SPN2 calls never queue behind
-    // OkHttp's default maxRequestsPerHost=5 limit, while reusing keep-alive TLS sockets for low battery.
+    // High-throughput OkHttp pool & dispatcher so parallel burst submits + batched polls
+    // never queue behind client-side host limits while reusing keep-alive TLS sockets.
     private val client: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 24
-                maxRequestsPerHost = 12
+                maxRequests = 40
+                maxRequestsPerHost = 20
             }
         )
-        .connectionPool(ConnectionPool(12, 60, TimeUnit.SECONDS))
+        .connectionPool(ConnectionPool(20, 90, TimeUnit.SECONDS))
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(55, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
@@ -325,7 +332,10 @@ class Spn2ApiClient {
         credentials: S3Credentials,
         captureOutlinks: Boolean,
         skipFirstArchive: Boolean,
-        skipRecentlyArchived: Boolean = false
+        skipRecentlyArchived: Boolean = false,
+        captureScreenshot: Boolean = false,
+        delayWbAvailability: Boolean = true,
+        captureErrorPages: Boolean = true
     ): Spn2SubmitResult = withContext(Dispatchers.IO) {
         if (!credentials.isConfigured) {
             return@withContext Spn2SubmitResult.AuthError("Missing Archive.org S3 credentials.")
@@ -333,11 +343,22 @@ class Spn2ApiClient {
 
         val formBuilder = FormBody.Builder()
             .add("url", url)
-            .add("capture_all", "1")
 
+        if (captureErrorPages) {
+            formBuilder.add("capture_all", "1")
+        }
+        if (captureScreenshot) {
+            // Official SPN2 option: captures a full-page PNG screenshot returned in job status
+            formBuilder.add("capture_screenshot", "1")
+        }
+        if (delayWbAvailability) {
+            // Official SPN2 batch optimization: avoids blocking on immediate CDX index publication
+            // so server capture slots turn over significantly faster.
+            formBuilder.add("delay_wb_availability", "1")
+        }
         if (captureOutlinks) {
             formBuilder.add("capture_outlinks", "1")
-        } else {
+        } else if (!captureScreenshot) {
             // Prevents slow third-party JS analytics from holding SPN2 slots open for 30+ seconds
             formBuilder.add("js_behavior_timeout", "5")
         }
@@ -651,6 +672,7 @@ class Spn2ApiClient {
             originalUrl = resolvedUrl,
             status = rawStatus,
             snapshotUrl = snapUrl,
+            screenshotUrl = normalizeWaybackAssetUrl(parsed.screenshot),
             timestamp = ts,
             embedsCount = parsed.counters?.embeds ?: 0,
             outlinksCount = parsed.counters?.outlinks ?: 0,
@@ -913,18 +935,21 @@ class Spn2ApiClient {
             "success" -> {
                 val timestamp = parsed.timestamp?.takeIf { it.isNotBlank() }
                 val resolvedUrl = parsed.originalUrl?.takeIf { it.isNotBlank() } ?: originalUrl
+                val screenshotUrl = normalizeWaybackAssetUrl(parsed.screenshot)
                 if (timestamp != null) {
                     val snapshotUrl = "$WAYBACK_WEB_BASE_URL/$timestamp/$resolvedUrl"
                     Spn2PollResult.Success(
                         snapshotUrl = snapshotUrl,
                         timestamp = timestamp,
-                        durationSec = parsed.durationSec
+                        durationSec = parsed.durationSec,
+                        screenshotUrl = screenshotUrl
                     )
                 } else {
                     Spn2PollResult.Success(
                         snapshotUrl = "$WAYBACK_WEB_BASE_URL/$resolvedUrl",
                         timestamp = "",
-                        durationSec = parsed.durationSec
+                        durationSec = parsed.durationSec,
+                        screenshotUrl = screenshotUrl
                     )
                 }
             }
@@ -967,12 +992,21 @@ class Spn2ApiClient {
         val snapshotMs = parseWaybackTimestampUtcMs(timestamp) ?: return null
         if (snapshotMs < minTimestampUtcMs) return null
 
-        val httpsUrl = if (rawUrl.startsWith("http://web.archive.org/")) {
-            rawUrl.replaceFirst("http://", "https://")
-        } else {
-            rawUrl
-        }
+        val httpsUrl = normalizeWaybackAssetUrl(rawUrl) ?: rawUrl
         return Spn2AvailabilitySnapshot(snapshotUrl = httpsUrl, timestamp = timestamp)
+    }
+
+    internal fun normalizeWaybackAssetUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return when {
+            trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("http://web.archive.org/") ->
+                trimmed.replaceFirst("http://", "https://")
+            trimmed.startsWith("http://") -> trimmed
+            trimmed.startsWith("/") -> "https://web.archive.org$trimmed"
+            else -> null
+        }
     }
 
     internal fun parseWaybackTimestampUtcMs(timestamp: String): Long? {

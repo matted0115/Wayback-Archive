@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.Http
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -34,6 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -54,6 +65,9 @@ fun SettingsBottomSheet(
     onConcurrencyChanged: (Int) -> Unit,
     onApplySpeedPreset: (cooldownSeconds: Int, maxConcurrency: Int, smartAutoPace: Boolean) -> Unit,
     onSmartAutoPaceChanged: (Boolean) -> Unit,
+    onCaptureScreenshotChanged: (Boolean) -> Unit,
+    onDelayWbAvailabilityChanged: (Boolean) -> Unit,
+    onCaptureErrorPagesChanged: (Boolean) -> Unit,
     onStripTrackingParamsChanged: (Boolean) -> Unit,
     onCaptureOutlinksChanged: (Boolean) -> Unit,
     onSkipFirstArchiveChanged: (Boolean) -> Unit,
@@ -74,7 +88,7 @@ fun SettingsBottomSheet(
         sheetState = sheetState,
         containerColor = ext.surfaceObsidian,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+        scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.80f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -88,29 +102,32 @@ fun SettingsBottomSheet(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = ext.cyanContainer,
-                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.35f)),
-                    modifier = Modifier.size(40.dp)
+                    border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.42f)),
+                    modifier = Modifier.size(42.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Speed,
-                        contentDescription = null,
-                        tint = ext.cyanAccent,
-                        modifier = Modifier.padding(9.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = ext.cyanAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
                 Column {
                     Text(
                         text = stringResource(R.string.settings_sheet_title),
                         style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "High-speed SPN2 pipeline, outlinks & URL rules",
+                        text = "Burst slot-filling, screenshots, indexing & URL rules",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -119,8 +136,8 @@ fun SettingsBottomSheet(
 
             // 1. High-Throughput Speed & Pipeline Concurrency Card
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = ext.surfaceElevated,
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceGlass,
                 border = BorderStroke(1.dp, ext.hairlineBorderStrong)
             ) {
                 Column(
@@ -132,6 +149,7 @@ fun SettingsBottomSheet(
                     Text(
                         text = "Archiving Speed Preset",
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
@@ -140,32 +158,32 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SpeedPresetPill(
-                            title = "Slot-Max",
-                            subtitle = "1s · 12 lanes · Smart",
-                            selected = settings.cooldownSeconds == 1 && settings.maxConcurrency == 12 && settings.smartAutoPace,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 1
-                                lanesSlider = 12
-                                onApplySpeedPreset(1, 12, true)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("preset_auto_max")
-                        )
-                        SpeedPresetPill(
-                            title = "Turbo",
-                            subtitle = "0s · 20 lanes · Instant",
-                            selected = settings.cooldownSeconds == 0 && settings.maxConcurrency == 20 && settings.smartAutoPace,
+                            title = "Hyper Burst",
+                            subtitle = "0s · 25 lanes · Max",
+                            selected = settings.cooldownSeconds == 0 && settings.maxConcurrency == 25 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 cooldownSlider = 0
-                                lanesSlider = 20
-                                onApplySpeedPreset(0, 20, true)
+                                lanesSlider = 25
+                                onApplySpeedPreset(0, 25, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("preset_swift")
+                        )
+                        SpeedPresetPill(
+                            title = "Slot-Max",
+                            subtitle = "0s · 16 lanes · Smart",
+                            selected = settings.cooldownSeconds == 0 && settings.maxConcurrency == 16 && settings.smartAutoPace,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                cooldownSlider = 0
+                                lanesSlider = 16
+                                onApplySpeedPreset(0, 16, true)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preset_auto_max")
                         )
                     }
 
@@ -175,13 +193,13 @@ fun SettingsBottomSheet(
                     ) {
                         SpeedPresetPill(
                             title = "Balanced",
-                            subtitle = "2s · 8 lanes · Smart",
-                            selected = settings.cooldownSeconds == 2 && settings.maxConcurrency == 8 && settings.smartAutoPace,
+                            subtitle = "1s · 10 lanes · Smart",
+                            selected = settings.cooldownSeconds == 1 && settings.maxConcurrency == 10 && settings.smartAutoPace,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 2
-                                lanesSlider = 8
-                                onApplySpeedPreset(2, 8, true)
+                                cooldownSlider = 1
+                                lanesSlider = 10
+                                onApplySpeedPreset(1, 10, true)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -189,13 +207,13 @@ fun SettingsBottomSheet(
                         )
                         SpeedPresetPill(
                             title = "Gentle",
-                            subtitle = "5s · 3 lanes · Manual",
-                            selected = settings.cooldownSeconds == 5 && settings.maxConcurrency == 3,
+                            subtitle = "4s · 3 lanes · Manual",
+                            selected = settings.cooldownSeconds == 4 && settings.maxConcurrency == 3,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                cooldownSlider = 5
+                                cooldownSlider = 4
                                 lanesSlider = 3
-                                onApplySpeedPreset(5, 3, false)
+                                onApplySpeedPreset(4, 3, false)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -230,7 +248,7 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Fills free SPN2 server slots immediately as they open—even before earlier captures finish reporting status. Submitted links update in parallel batches.",
+                        text = "Dispatches parallel bursts into open SPN2 server slots immediately as they free up, while verifying results asynchronously.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -272,12 +290,12 @@ fun SettingsBottomSheet(
                             color = ext.textMuted
                         )
                         Text(
-                            text = "12x (Optimal)",
+                            text = "16x (Slot-Max)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
                         )
                         Text(
-                            text = "25x (Max)",
+                            text = "25x (Hyper)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.textMuted
                         )
@@ -300,7 +318,7 @@ fun SettingsBottomSheet(
                             border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = if (cooldownSlider == 0) "Instant" else "${cooldownSlider}s",
+                                text = if (cooldownSlider == 0) "Instant Burst" else "${cooldownSlider}s",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ext.cyanAccent,
@@ -310,7 +328,7 @@ fun SettingsBottomSheet(
                     }
 
                     Text(
-                        text = "Minimum gap between new URL submissions when SPN2 slots are open. Set to Instant or 1s for maximum slot utilization.",
+                        text = "Minimum gap between submissions when SPN2 slots are open. Instant (0s) unlocks 3-way parallel burst slot-filling.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -346,14 +364,14 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "0s (Instant)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.textMuted
-                        )
-                        Text(
-                            text = "1s (Slot-Max)",
+                            text = "0s (Burst)",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.emeraldAccent
+                        )
+                        Text(
+                            text = "1s (Balanced)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textMuted
                         )
                         Text(
                             text = "60s (Slow)",
@@ -364,11 +382,46 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // 1b. Smart Slot & 429 Auto-Recovery
+            // 2. Capture Page Screenshot (SPN2 capture_screenshot=1)
             OptionToggleCard(
+                icon = Icons.Rounded.PhotoCamera,
+                accent = ext.violetAccent,
+                accentContainer = ext.violetContainer,
+                title = "Capture Page Screenshot",
+                subtitle = "Saves a full visual PNG screenshot alongside each archived snapshot so you can preview it right inside item details.",
+                paramTag = if (settings.captureScreenshot) "Active · capture_screenshot=1 (previewable in details)" else "Off · Fastest text & asset archiving",
+                checked = settings.captureScreenshot,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCaptureScreenshotChanged(it)
+                },
+                testTag = "toggle_capture_screenshot"
+            )
+
+            // 3. Fast Batch Indexing (SPN2 delay_wb_availability=1)
+            OptionToggleCard(
+                icon = Icons.Rounded.Bolt,
+                accent = ext.emeraldAccent,
+                accentContainer = ext.emeraldContainer,
+                title = "Fast Batch Indexing",
+                subtitle = "Recommended by Archive.org for bulk archiving. Reduces immediate Wayback index contention so capture slots free up faster.",
+                paramTag = if (settings.delayWbAvailability) "Active · delay_wb_availability=1 (max throughput)" else "Off · Immediate Wayback index visibility",
+                checked = settings.delayWbAvailability,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDelayWbAvailabilityChanged(it)
+                },
+                testTag = "toggle_delay_wb_availability"
+            )
+
+            // 4. Smart Slot & 429 Auto-Recovery
+            OptionToggleCard(
+                icon = Icons.Rounded.AutoAwesome,
+                accent = ext.cyanAccent,
+                accentContainer = ext.cyanContainer,
                 title = "Smart Slot & 429 Auto-Recovery",
-                subtitle = "Fills open SPN2 server slots immediately at full speed. Only slows briefly if SPN2 actually returns HTTP 429, then rapidly ramps right back up.",
-                paramTag = if (settings.smartAutoPace) "Active · Instant slot fill + auto 429 recovery" else "Manual · Uses fixed delay slider strictly",
+                subtitle = "Fills open SPN2 server slots immediately at full speed. Only backs off briefly if SPN2 returns HTTP 429, then ramps right back up.",
+                paramTag = if (settings.smartAutoPace) "Active · Burst slot-fill + auto 429 recovery" else "Manual · Uses fixed delay slider strictly",
                 checked = settings.smartAutoPace,
                 onCheckedChange = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -377,8 +430,27 @@ fun SettingsBottomSheet(
                 testTag = "toggle_smart_auto_pace"
             )
 
-            // 2. Skip Recently Archived (24h) — huge speed boost for large lists
+            // 5. Archive Error Pages (capture_all=1)
             OptionToggleCard(
+                icon = Icons.Rounded.Http,
+                accent = ext.cyanAccent,
+                accentContainer = ext.cyanContainer,
+                title = "Archive Error Pages (4xx/5xx)",
+                subtitle = "Still records the page snapshot if a website responds with HTTP 404, 403, or 500 instead of failing the capture.",
+                paramTag = if (settings.captureErrorPages) "Active · capture_all=1" else "Off · Only HTTP 2xx/3xx pages archived",
+                checked = settings.captureErrorPages,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCaptureErrorPagesChanged(it)
+                },
+                testTag = "toggle_capture_error_pages"
+            )
+
+            // 6. Skip Recently Archived (24h)
+            OptionToggleCard(
+                icon = Icons.Rounded.Schedule,
+                accent = ext.emeraldAccent,
+                accentContainer = ext.emeraldContainer,
                 title = stringResource(R.string.skip_recent_label),
                 subtitle = stringResource(R.string.skip_recent_desc),
                 paramTag = if (settings.skipRecentlyArchived) "Active · if_not_archived_within=1d" else "Off · Always forces a fresh capture",
@@ -390,10 +462,13 @@ fun SettingsBottomSheet(
                 testTag = "toggle_skip_recent"
             )
 
-            // 3. Archive Linked Pages / Websites Inside URL (capture_outlinks)
+            // 7. Archive Linked Pages / Websites Inside URL (capture_outlinks)
             OptionToggleCard(
+                icon = Icons.Rounded.AccountTree,
+                accent = ext.cyanAccent,
+                accentContainer = ext.cyanContainer,
                 title = "Archive Linked Pages & Websites",
-                subtitle = "Also archive outgoing links contained inside each submitted webpage (capture_outlinks=1). Auto-caps to 2 lanes to protect SPN2 slots.",
+                subtitle = "Also archive outgoing links contained inside each submitted webpage (capture_outlinks=1). Auto-caps to 4 lanes to protect SPN2 slots.",
                 paramTag = if (settings.captureOutlinks) "Enabled · Archiving page + outlinks" else "Off · Only submitted URLs archived",
                 checked = settings.captureOutlinks,
                 onCheckedChange = {
@@ -403,10 +478,13 @@ fun SettingsBottomSheet(
                 testTag = "toggle_capture_outlinks"
             )
 
-            // 4. Safe Optional Tracking Parameter Cleaner (Bengali / Unicode / Numeric-ID safe!)
+            // 8. Safe Optional Tracking Parameter Cleaner
             OptionToggleCard(
+                icon = Icons.Rounded.FilterAlt,
+                accent = ext.cyanAccent,
+                accentContainer = ext.cyanContainer,
                 title = "Remove Tracking Parameters",
-                subtitle = "Optional (off by default). Safely strips known ad/analytics query keys (utm_*, fbclid, gclid, etc.) without touching Bengali/Unicode paths, percent-encoding, or numeric IDs.",
+                subtitle = "Optional (off by default). Safely strips known ad/analytics query keys (utm_*, fbclid, gclid, etc.) without touching Unicode paths or numeric IDs.",
                 paramTag = if (settings.stripTrackingParams) "Active · Safe query-only cleaning" else "Off · Exact user URLs archived untouched",
                 checked = settings.stripTrackingParams,
                 onCheckedChange = {
@@ -416,8 +494,11 @@ fun SettingsBottomSheet(
                 testTag = "toggle_strip_tracking"
             )
 
-            // 5. Skip First Archive Check
+            // 9. Skip First Archive Check
             OptionToggleCard(
+                icon = Icons.Rounded.SkipNext,
+                accent = ext.cyanAccent,
+                accentContainer = ext.cyanContainer,
                 title = stringResource(R.string.skip_first_archive_label),
                 subtitle = stringResource(R.string.skip_first_archive_desc),
                 paramTag = "skip_first_archive=1",
@@ -445,12 +526,12 @@ private fun SpeedPresetPill(
     val ext = WaybackTheme.extendedColors
     Surface(
         onClick = onClick,
-        modifier = modifier.height(54.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) ext.cyanContainer else ext.surfaceObsidian,
+        modifier = modifier.height(56.dp),
+        shape = RoundedCornerShape(15.dp),
+        color = if (selected) ext.cyanContainer.copy(alpha = 0.85f) else ext.surfaceObsidian,
         border = BorderStroke(
             width = 1.dp,
-            color = if (selected) ext.cyanAccent.copy(alpha = 0.7f) else ext.hairlineBorder
+            color = if (selected) ext.cyanAccent.copy(alpha = 0.75f) else ext.hairlineBorder
         )
     ) {
         Column(
@@ -475,6 +556,9 @@ private fun SpeedPresetPill(
 
 @Composable
 private fun OptionToggleCard(
+    icon: ImageVector,
+    accent: Color,
+    accentContainer: Color,
     title: String,
     subtitle: String,
     paramTag: String,
@@ -484,20 +568,39 @@ private fun OptionToggleCard(
 ) {
     val ext = WaybackTheme.extendedColors
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ext.surfaceElevated,
+        shape = RoundedCornerShape(18.dp),
+        color = ext.surfaceGlass,
         border = BorderStroke(
             width = 1.dp,
-            color = if (checked) ext.cyanAccent.copy(alpha = 0.45f) else ext.hairlineBorderStrong
+            color = if (checked) accent.copy(alpha = 0.48f) else ext.hairlineBorderStrong
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (checked) accentContainer.copy(alpha = 0.85f) else ext.surfaceElevated,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (checked) accent.copy(alpha = 0.35f) else ext.hairlineBorder
+                ),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (checked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -505,6 +608,7 @@ private fun OptionToggleCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
@@ -515,7 +619,7 @@ private fun OptionToggleCard(
                 Text(
                     text = paramTag,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (checked) ext.cyanAccent else ext.textMuted
+                    color = if (checked) accent else ext.textMuted
                 )
             }
 
@@ -525,7 +629,7 @@ private fun OptionToggleCard(
                 modifier = Modifier.testTag(testTag),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = ext.cyanAccent,
+                    checkedTrackColor = accent,
                     uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     uncheckedTrackColor = ext.surfaceObsidian,
                     uncheckedBorderColor = ext.hairlineBorderStrong

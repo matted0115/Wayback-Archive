@@ -632,12 +632,12 @@ private fun HistorySearchField(
                 }
             }
         } else null,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(15.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = ext.surfaceObsidian,
-            unfocusedContainerColor = ext.surfaceObsidian,
+            focusedContainerColor = ext.surfaceGlass,
+            unfocusedContainerColor = ext.surfaceGlass,
             focusedBorderColor = ext.cyanAccent,
-            unfocusedBorderColor = ext.hairlineBorder,
+            unfocusedBorderColor = ext.hairlineBorderStrong,
             cursorColor = ext.cyanAccent
         )
     )
@@ -665,10 +665,10 @@ private fun HistoryFilterRow(
                     .height(38.dp)
                     .testTag("history_filter_${filter.name.lowercase()}"),
                 shape = CircleShape,
-                color = if (isSelected) ext.cyanContainer else ext.surfaceObsidian,
+                color = if (isSelected) ext.cyanContainer else ext.surfaceGlass,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (isSelected) ext.cyanAccent.copy(alpha = 0.65f) else ext.hairlineBorder
+                    color = if (isSelected) ext.cyanAccent.copy(alpha = 0.65f) else ext.hairlineBorderStrong
                 )
             ) {
                 Box(
@@ -968,12 +968,12 @@ private fun HistoryStatTile(
     val ext = WaybackTheme.extendedColors
     Surface(
         onClick = onClick,
-        modifier = modifier.height(56.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) accent.copy(alpha = 0.14f) else ext.surfaceObsidian,
+        modifier = modifier.height(58.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) accent.copy(alpha = 0.16f) else ext.surfaceGlass,
         border = BorderStroke(
             width = 1.dp,
-            color = if (selected) accent.copy(alpha = 0.7f) else ext.hairlineBorder
+            color = if (selected) accent.copy(alpha = 0.72f) else ext.hairlineBorderStrong
         )
     ) {
         Column(
@@ -1011,8 +1011,8 @@ private fun HistoryUtilityChip(
     Surface(
         onClick = onClick,
         modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = ext.surfaceObsidian,
+        shape = RoundedCornerShape(15.dp),
+        color = ext.surfaceGlass,
         border = BorderStroke(1.dp, ext.hairlineBorderStrong)
     ) {
         Row(

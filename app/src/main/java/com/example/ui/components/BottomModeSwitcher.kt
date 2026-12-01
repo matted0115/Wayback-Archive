@@ -86,12 +86,12 @@ fun BottomModeSwitcher(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = CircleShape,
-            color = ext.surfaceObsidian,
+            color = ext.surfaceGlass,
             border = BorderStroke(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        ext.hairlineBorderStrong,
+                        ext.specularEdge,
                         ext.hairlineBorder
                     )
                 )
@@ -172,7 +172,7 @@ fun SideModeRail(
         modifier = modifier
             .fillMaxHeight()
             .width(80.dp)
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -181,8 +181,13 @@ fun SideModeRail(
         Surface(
             modifier = Modifier.fillMaxHeight(),
             shape = RoundedCornerShape(24.dp),
-            color = ext.surfaceObsidian,
-            border = BorderStroke(1.dp, ext.hairlineBorder)
+            color = ext.surfaceGlass,
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(ext.specularEdge, ext.hairlineBorder)
+                )
+            )
         ) {
             Column(
                 modifier = Modifier

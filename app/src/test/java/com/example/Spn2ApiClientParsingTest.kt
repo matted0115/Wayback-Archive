@@ -318,4 +318,27 @@ class Spn2ApiClientParsingTest {
         assertTrue(emptyObj is Spn2PollResult.TransientFailure)
         assertTrue(unknown is Spn2PollResult.TransientFailure)
     }
+
+    @Test
+    fun parsePoll_extractsAndNormalizesScreenshotUrl() {
+        val body = """
+            {
+              "status": "success",
+              "original_url": "https://example.com/article",
+              "timestamp": "20261130120000",
+              "screenshot": "http://web.archive.org/web/20261130120000if_/http://web.archive.org/screenshot/https://example.com/article"
+            }
+        """.trimIndent()
+        val result = client.parsePollResponse(200, body, "https://example.com/article")
+        assertTrue(result is Spn2PollResult.Success)
+        val success = result as Spn2PollResult.Success
+        assertEquals(
+            "https://web.archive.org/web/20261130120000if_/http://web.archive.org/screenshot/https://example.com/article",
+            success.screenshotUrl
+        )
+        assertEquals(
+            "https://web.archive.org/web/20261130120000if_/shot.png",
+            client.normalizeWaybackAssetUrl("/web/20261130120000if_/shot.png")
+        )
+    }
 }

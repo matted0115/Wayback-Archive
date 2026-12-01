@@ -77,6 +77,18 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun setCaptureScreenshot(enabled: Boolean) {
+        dataStore.edit { it[KEY_CAPTURE_SCREENSHOT] = enabled }
+    }
+
+    suspend fun setDelayWbAvailability(enabled: Boolean) {
+        dataStore.edit { it[KEY_DELAY_WB_AVAILABILITY] = enabled }
+    }
+
+    suspend fun setCaptureErrorPages(enabled: Boolean) {
+        dataStore.edit { it[KEY_CAPTURE_ERROR_PAGES] = enabled }
+    }
+
     suspend fun setCaptureOutlinks(enabled: Boolean) {
         dataStore.edit { it[KEY_CAPTURE_OUTLINKS] = enabled }
     }
@@ -104,6 +116,9 @@ class SettingsStore(context: Context) {
             maxConcurrency = (this[KEY_MAX_CONCURRENCY] ?: BatchSettings.DEFAULT_CONCURRENCY)
                 .coerceIn(BatchSettings.MIN_CONCURRENCY, BatchSettings.MAX_CONCURRENCY),
             smartAutoPace = this[KEY_SMART_AUTO_PACE] ?: true,
+            captureScreenshot = this[KEY_CAPTURE_SCREENSHOT] ?: false,
+            delayWbAvailability = this[KEY_DELAY_WB_AVAILABILITY] ?: true,
+            captureErrorPages = this[KEY_CAPTURE_ERROR_PAGES] ?: true,
             captureOutlinks = this[KEY_CAPTURE_OUTLINKS] ?: false,
             skipFirstArchive = this[KEY_SKIP_FIRST_ARCHIVE] ?: true,
             skipRecentlyArchived = this[KEY_SKIP_RECENTLY_ARCHIVED] ?: false,
@@ -117,6 +132,9 @@ class SettingsStore(context: Context) {
         private val KEY_COOLDOWN_SECONDS = intPreferencesKey("cooldown_seconds")
         private val KEY_MAX_CONCURRENCY = intPreferencesKey("max_concurrency")
         private val KEY_SMART_AUTO_PACE = booleanPreferencesKey("smart_auto_pace")
+        private val KEY_CAPTURE_SCREENSHOT = booleanPreferencesKey("capture_screenshot")
+        private val KEY_DELAY_WB_AVAILABILITY = booleanPreferencesKey("delay_wb_availability")
+        private val KEY_CAPTURE_ERROR_PAGES = booleanPreferencesKey("capture_error_pages")
         private val KEY_CAPTURE_OUTLINKS = booleanPreferencesKey("capture_outlinks")
         private val KEY_SKIP_FIRST_ARCHIVE = booleanPreferencesKey("skip_first_archive")
         private val KEY_SKIP_RECENTLY_ARCHIVED = booleanPreferencesKey("skip_recently_archived")

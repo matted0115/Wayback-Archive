@@ -7,13 +7,15 @@ object ExportFormatter {
 
     fun toCsv(items: List<ArchiveItemEntity>): String {
         val sb = StringBuilder()
-        sb.appendLine("status,original_url,snapshot_url,timestamp,error_message")
+        sb.appendLine("status,original_url,snapshot_url,screenshot_url,timestamp,error_message")
         items.forEach { item ->
             sb.append(csvEscape(item.status.name))
             sb.append(',')
             sb.append(csvEscape(item.originalUrl))
             sb.append(',')
             sb.append(csvEscape(item.snapshotUrl.orEmpty()))
+            sb.append(',')
+            sb.append(csvEscape(item.screenshotUrl.orEmpty()))
             sb.append(',')
             sb.append(csvEscape(item.timestamp.orEmpty()))
             sb.append(',')
@@ -31,7 +33,10 @@ object ExportFormatter {
             when (item.status) {
                 ArchiveStatus.ARCHIVED -> {
                     sb.appendLine("[ARCHIVED] ${item.originalUrl}")
-                    sb.appendLine("  Snapshot: ${item.snapshotUrl.orEmpty()}")
+                    sb.appendLine("  Snapshot:   ${item.snapshotUrl.orEmpty()}")
+                    if (!item.screenshotUrl.isNullOrBlank()) {
+                        sb.appendLine("  Screenshot: ${item.screenshotUrl}")
+                    }
                 }
                 ArchiveStatus.FAILED -> {
                     sb.appendLine("[FAILED]   ${item.originalUrl}")
