@@ -90,6 +90,7 @@ fun HistoryView(
     onExportResults: () -> Unit,
     onOpenCleanSheet: () -> Unit,
     onCopyJobId: (String) -> Unit = onCopySnapshot,
+    onToggleDomainFilter: (String) -> Unit = {},
     isLandscape: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -143,6 +144,14 @@ fun HistoryView(
                     screenshotCount = uiState.screenshotCount,
                     onSelectFilter = onSelectFilter
                 )
+
+                if (uiState.topDomains.size >= 2) {
+                    HistoryDomainFilterRow(
+                        domains = uiState.topDomains,
+                        activeQuery = uiState.historySearchQuery,
+                        onToggleDomain = onToggleDomainFilter
+                    )
+                }
 
                 HistoryBottomActionBar(
                     uiState = uiState,
@@ -232,6 +241,16 @@ fun HistoryView(
                     )
                 }
 
+                if (uiState.topDomains.size >= 2) {
+                    item(key = "history_domain_pills") {
+                        HistoryDomainFilterRow(
+                            domains = uiState.topDomains,
+                            activeQuery = uiState.historySearchQuery,
+                            onToggleDomain = onToggleDomainFilter
+                        )
+                    }
+                }
+
                 if (uiState.historyItems.isEmpty()) {
                     item(key = "history_empty_filter") {
                         Box(
@@ -254,7 +273,8 @@ fun HistoryView(
                 } else {
                     items(
                         items = uiState.historyItems,
-                        key = { it.id }
+                        key = { it.id },
+                        contentType = { "archive_card" }
                     ) { item ->
                         val isSelected = item.id in uiState.selectedHistoryIds
                         ArchiveQueueCard(
@@ -344,7 +364,8 @@ private fun HistoryItemsList(
         ) {
             items(
                 items = uiState.historyItems,
-                key = { it.id }
+                key = { it.id },
+                contentType = { "archive_card" }
             ) { item ->
                 val isSelected = item.id in uiState.selectedHistoryIds
                 ArchiveQueueCard(
@@ -700,6 +721,60 @@ private fun HistoryFilterRow(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryDomainFilterRow(
+    domains: List<com.example.ui.DomainCountStat>,
+    activeQuery: String,
+    onToggleDomain: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_domain_filter_row"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items(domains, key = { it.domain }) { stat ->
+            val selected = activeQuery.equals(stat.domain, ignoreCase = true)
+            Surface(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleDomain(stat.domain)
+                },
+                modifier = Modifier.height(34.dp),
+                shape = CircleShape,
+                color = if (selected) ext.emeraldContainer.copy(alpha = 0.85f) else ext.surfaceObsidian,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) ext.emeraldAccent.copy(alpha = 0.65f) else ext.hairlineBorder
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = stat.domain,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) ext.emeraldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stat.count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) ext.emeraldAccent else ext.textMuted
                     )
                 }
             }

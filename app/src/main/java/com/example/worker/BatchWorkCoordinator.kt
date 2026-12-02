@@ -28,7 +28,11 @@ data class BatchWorkStatus(
     val processingStartedMs: Long = 0L,
     val embedsCaptured: Int = 0,
     val urlsPerMinute: Float = 0f,
+    val throughputSamples: List<Float> = emptyList(),
     val effectivePaceMs: Long = 0L,
+    val engineModeId: String = "",
+    val ecoModeActive: Boolean = false,
+    val cdxSkippedCount: Int = 0,
     val statusDetail: String = "",
     val lastError: String? = null
 )
@@ -67,7 +71,13 @@ class BatchWorkCoordinator(context: Context) {
                     processingStartedMs = progress.getLong(BatchArchiveWorker.KEY_PROCESSING_STARTED_MS, 0L),
                     embedsCaptured = progress.getInt(BatchArchiveWorker.KEY_EMBEDS_CAPTURED, 0),
                     urlsPerMinute = progress.getFloat(BatchArchiveWorker.KEY_URLS_PER_MINUTE, 0f),
+                    throughputSamples = progress.getFloatArray(BatchArchiveWorker.KEY_THROUGHPUT_SAMPLES)
+                        ?.toList()
+                        ?: emptyList(),
                     effectivePaceMs = progress.getLong(BatchArchiveWorker.KEY_EFFECTIVE_PACE_MS, 0L),
+                    engineModeId = progress.getString(BatchArchiveWorker.KEY_ENGINE_MODE).orEmpty(),
+                    ecoModeActive = progress.getBoolean(BatchArchiveWorker.KEY_ECO_MODE_ACTIVE, false),
+                    cdxSkippedCount = progress.getInt(BatchArchiveWorker.KEY_CDX_SKIPPED_COUNT, 0),
                     statusDetail = progress.getString(BatchArchiveWorker.KEY_STATUS_DETAIL).orEmpty()
                 )
 

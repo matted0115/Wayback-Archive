@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +81,7 @@ import com.example.data.model.ArchiveStatus
 import com.example.data.network.Spn2ApiClient
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WaybackTheme
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,7 +98,8 @@ fun ItemDetailBottomSheet(
     onShareUrl: (String) -> Unit = onCopyUrl,
     onRetryItem: (Long) -> Unit,
     onRemoveItem: (Long) -> Unit,
-    onCopyJobId: (String) -> Unit = onCopyUrl
+    onCopyJobId: (String) -> Unit = onCopyUrl,
+    onInspectCdx: (String) -> Unit = {}
 ) {
     val ext = WaybackTheme.extendedColors
     val haptics = LocalHapticFeedback.current
@@ -584,28 +587,93 @@ fun ItemDetailBottomSheet(
                         ),
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopyUrl(item.originalUrl)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detail_copy_original_url"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ext.hairlineBorderStrong),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                tint = ext.cyanAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Copy URL",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onInspectCdx(item.originalUrl)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detail_inspect_cdx"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.45f)),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TravelExplore,
+                                contentDescription = null,
+                                tint = ext.cyanAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "CDX Check",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.cyanAccent,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCopyUrl(item.originalUrl)
+                            val encoded = runCatching { URLEncoder.encode(item.originalUrl, "UTF-8") }
+                                .getOrDefault(item.originalUrl)
+                            onOpenUrl("https://archive.today/newest/$encoded")
                         },
                         modifier = Modifier
-                            .height(48.dp)
-                            .testTag("detail_copy_original_url"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("detail_open_archive_today"),
+                        shape = RoundedCornerShape(13.dp),
+                        border = BorderStroke(1.dp, ext.violetAccent.copy(alpha = 0.40f))
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = null,
-                            tint = ext.cyanAccent,
-                            modifier = Modifier.size(16.dp)
+                            tint = ext.violetAccent,
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Copy Original URL",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "Open Mirror on Archive.today",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ext.violetAccent
                         )
                     }
                 }

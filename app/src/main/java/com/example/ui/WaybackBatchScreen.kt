@@ -318,6 +318,29 @@ fun WaybackBatchScreen(
         }
     }
 
+    val handlePasteHarvesterClipboard: () -> Unit = {
+        val pasted = readFromClipboard(context)
+        if (!pasted.isNullOrBlank()) {
+            viewModel.onHarvesterUrlChanged(pasted.trim())
+        } else {
+            viewModel.notifyMessage("Clipboard is empty.")
+        }
+    }
+
+    val handleCopyHarvestedUrls: () -> Unit = {
+        val text = viewModel.getHarvestedUrlsText()
+        if (text.isBlank()) {
+            viewModel.notifyMessage("No harvested URLs to copy.")
+        } else {
+            copyToClipboard(context, text)
+            val count = text.lineSequence().count { it.isNotBlank() }
+            viewModel.notifyMessage(
+                message = "Copied $count harvested URL${if (count == 1) "" else "s"} to clipboard",
+                isSuccess = true
+            )
+        }
+    }
+
     val handleOpenUrl: (String) -> Unit = { url ->
         val opened = openExternalUrl(context, url)
         if (!opened) {
@@ -543,6 +566,7 @@ fun WaybackBatchScreen(
                                         onExportResults = viewModel::openExportSheet,
                                         onOpenCleanSheet = viewModel::openHistoryCleanSheet,
                                         onCopyJobId = handleCopyJobId,
+                                        onToggleDomainFilter = viewModel::onToggleHistoryDomainFilter,
                                         isLandscape = isLandscapeOrWide
                                     )
                                 }
@@ -576,6 +600,16 @@ fun WaybackBatchScreen(
                                         },
                                         onRetryCdxErrors = viewModel::retryCdxErrors,
                                         onClearCdxResults = viewModel::clearCdxResults,
+                                        onHarvesterUrlChanged = viewModel::onHarvesterUrlChanged,
+                                        onPasteHarvesterClipboard = handlePasteHarvesterClipboard,
+                                        onHarvesterSameDomainChanged = viewModel::onHarvesterSameDomainChanged,
+                                        onHarvesterPathFilterChanged = viewModel::onHarvesterPathFilterChanged,
+                                        onRunLinkHarvest = viewModel::runLinkHarvest,
+                                        onCancelLinkHarvest = viewModel::cancelLinkHarvest,
+                                        onQueueHarvestedUrls = viewModel::queueHarvestedUrls,
+                                        onSendHarvestedToCdx = viewModel::sendHarvestedToCdx,
+                                        onCopyHarvestedUrls = handleCopyHarvestedUrls,
+                                        onClearHarvesterResults = viewModel::clearHarvesterResults,
                                         onRefreshLiveServer = viewModel::refreshLiveServerOverview,
                                         onManualJobIdChanged = viewModel::onManualJobIdChanged,
                                         onLookupManualJob = viewModel::lookupManualServerJob,
@@ -606,7 +640,8 @@ fun WaybackBatchScreen(
             onShareUrl = handleShareUrl,
             onRetryItem = viewModel::retrySingleItem,
             onRemoveItem = viewModel::removeItem,
-            onCopyJobId = handleCopyJobId
+            onCopyJobId = handleCopyJobId,
+            onInspectCdx = viewModel::inspectUrlInCdx
         )
     }
 
@@ -626,6 +661,10 @@ fun WaybackBatchScreen(
         SettingsBottomSheet(
             settings = uiState.settings,
             onDismiss = viewModel::dismissSettingsSheet,
+            onEngineModeChanged = viewModel::setEngineMode,
+            onPowerModeChanged = viewModel::setPowerMode,
+            onDomainInterleavingChanged = viewModel::setDomainInterleaving,
+            onAutoRetryFailedOnceChanged = viewModel::setAutoRetryFailedOnce,
             onCooldownChanged = viewModel::setCooldownSeconds,
             onConcurrencyChanged = viewModel::setMaxConcurrency,
             onApplySpeedPreset = viewModel::applySpeedPreset,
@@ -859,7 +898,8 @@ private fun ArchiveWorkspaceView(
                         ) {
                             items(
                                 items = uiState.activeQueueItems,
-                                key = { it.id }
+                                key = { it.id },
+                                contentType = { "archive_card" }
                             ) { item ->
                                 val isSelected = item.id in uiState.selectedQueueIds
                                 ArchiveQueueCard(
@@ -980,7 +1020,8 @@ private fun ArchiveWorkspaceView(
                     ) {
                         items(
                             items = uiState.activeQueueItems,
-                            key = { it.id }
+                            key = { it.id },
+                            contentType = { "archive_card" }
                         ) { item ->
                             val isSelected = item.id in uiState.selectedQueueIds
                             ArchiveQueueCard(

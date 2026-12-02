@@ -5,7 +5,7 @@
     <string name="tab_archive">Archive</string>
     <string name="tab_history">History</string>
     <string name="tab_tools">Tools</string>
-    <string name="tools_header_subtitle">CDX Lookup &amp; Live SPN2 Server</string>
+    <string name="tools_header_subtitle">CDX · Harvester · Live SPN2</string>
     <string name="credentials_button_desc">Manage S3 API credentials</string>
     <string name="credentials_sheet_title">Archive.org S3 Keys</string>
     <string name="credentials_sheet_subtitle">Encrypted locally on-device via AES-256. Never hardcoded or shared outside web.archive.org.</string>

@@ -59,6 +59,18 @@ class ArchiveRepository(
 
     suspend fun getById(id: Long): ArchiveItemEntity? = dao.getById(id)
 
+    suspend fun getByIds(ids: Collection<Long>): Map<Long, ArchiveItemEntity> {
+        if (ids.isEmpty()) return emptyMap()
+        val result = HashMap<Long, ArchiveItemEntity>(ids.size)
+        ids.toList().chunked(SQLITE_CHUNK_SIZE).forEach { chunk ->
+            dao.getByIds(chunk).forEach { entity -> result[entity.id] = entity }
+        }
+        return result
+    }
+
+    suspend fun getRetryableFailedBatch(maxRetries: Int = 1, limit: Int = 60): List<ArchiveItemEntity> =
+        dao.getRetryableFailedBatch(maxRetries = maxRetries, limit = limit)
+
     suspend fun markSubmitting(id: Long) {
         dao.updateProgress(
             id = id,

@@ -195,17 +195,13 @@ fun ThumbControlDock(
                     testTag = "tracking_cleaner_active_pill"
                 )
 
-                val speedLabel = if (uiState.settings.cooldownSeconds == 0) {
-                    "Burst · ${uiState.settings.maxConcurrency}x"
-                } else {
-                    "${uiState.settings.cooldownSeconds}s · ${uiState.settings.maxConcurrency}x"
-                }
+                val engineBadgeLabel = "${uiState.settings.engineMode.shortLabel} · ${uiState.settings.powerMode.shortLabel}"
                 QuickFeatureTogglePill(
                     icon = Icons.Rounded.Speed,
-                    label = speedLabel,
-                    active = false,
-                    activeColor = ext.cyanAccent,
-                    activeContainer = ext.cyanContainer,
+                    label = engineBadgeLabel,
+                    active = uiState.settings.engineMode != com.example.data.model.ArchivingEngineMode.TURBO_BURST,
+                    activeColor = ext.violetAccent,
+                    activeContainer = ext.violetContainer,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenSettings()
@@ -258,8 +254,8 @@ fun ThumbControlDock(
                                 shape = CircleShape,
                                 color = ext.surfaceElevated,
                                 modifier = Modifier
-                                    .padding(end = 5.dp)
-                                    .size(34.dp)
+                                    .padding(end = 4.dp)
+                                    .size(40.dp)
                                     .testTag("clear_input_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -267,7 +263,7 @@ fun ThumbControlDock(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Clear input text",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
@@ -277,16 +273,16 @@ fun ThumbControlDock(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onPasteClipboard()
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(11.dp),
                                 color = ext.surfaceElevated,
                                 border = BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.28f)),
                                 modifier = Modifier
-                                    .padding(end = 5.dp)
-                                    .height(34.dp)
+                                    .padding(end = 4.dp)
+                                    .height(40.dp)
                                     .testTag("paste_clipboard_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -294,7 +290,7 @@ fun ThumbControlDock(
                                         imageVector = Icons.Rounded.ContentPaste,
                                         contentDescription = "Paste links from clipboard",
                                         tint = ext.cyanAccent,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = "Paste",

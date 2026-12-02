@@ -678,6 +678,15 @@ fun LiveStatusStrip(
                                 text = "$slots free",
                                 accent = slotAccent
                             )
+                        } else {
+                            HudMicroBadge(
+                                text = uiState.settings.engineMode.shortLabel,
+                                accent = when (uiState.settings.engineMode) {
+                                    com.example.data.model.ArchivingEngineMode.HYBRID_CDX_SPN2 -> ext.violetAccent
+                                    com.example.data.model.ArchivingEngineMode.STEALTH_SAFE -> ext.amberAccent
+                                    com.example.data.model.ArchivingEngineMode.TURBO_BURST -> ext.cyanAccent
+                                }
+                            )
                         }
 
                         if (uiState.workStatus.isRunning && uiState.workStatus.urlsPerMinute > 0.1f) {
@@ -687,12 +696,22 @@ fun LiveStatusStrip(
                             )
                         } else if (!uiState.workStatus.isRunning) {
                             HudMicroBadge(
-                                text = "${uiState.settings.maxConcurrency}x lanes",
+                                text = uiState.settings.powerMode.shortLabel,
                                 accent = ext.queuedSlate
                             )
                         }
 
-                        if (etaLabel != null) {
+                        if (uiState.workStatus.isRunning && uiState.workStatus.cdxSkippedCount > 0) {
+                            HudMicroBadge(
+                                text = "${uiState.workStatus.cdxSkippedCount} CDX",
+                                accent = ext.violetAccent
+                            )
+                        } else if (uiState.workStatus.isRunning && uiState.workStatus.ecoModeActive) {
+                            HudMicroBadge(
+                                text = "Eco",
+                                accent = ext.emeraldAccent
+                            )
+                        } else if (etaLabel != null) {
                             HudMicroBadge(
                                 text = etaLabel,
                                 accent = ext.indigoAccent
@@ -755,6 +774,16 @@ fun LiveStatusStrip(
                         )
                     }
                 }
+            }
+
+            // Live throughput waveform sparkline when archiving actively with telemetry samples
+            if (uiState.workStatus.isRunning && uiState.workStatus.throughputSamples.size >= 2) {
+                ThroughputSparklineCanvas(
+                    samples = uiState.workStatus.throughputSamples,
+                    accentColor = if (isWarningPhase) ext.amberAccent else ext.cyanAccent,
+                    secondaryColor = if (isWarningPhase) ext.amberAccent else ext.emeraldAccent,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
+                )
             }
 
             // Sleek integrated 3dp bottom progress / live beam

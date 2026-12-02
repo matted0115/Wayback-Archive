@@ -34,7 +34,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -488,3 +490,101 @@ fun Modifier.ambientRadialGlow(
         )
     )
 }
+
+/**
+ * Live GPU-accelerated cubic-Bezier throughput sparkline rendered via Compose [Canvas].
+ * Visualizes rolling URLs/min velocity with a cyan-to-emerald luminous curve, gradient fill,
+ * and pulsing terminal beacon — zero idle recomposition overhead.
+ */
+@Composable
+fun ThroughputSparklineCanvas(
+    samples: List<Float>,
+    accentColor: Color,
+    secondaryColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val ext = WaybackTheme.extendedColors
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp)
+    ) {
+        if (samples.size < 2) return@Canvas
+        val padX = 4.dp.toPx()
+        val padY = 4.dp.toPx()
+        val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+        val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+        val maxVal = (samples.maxOrNull() ?: 1f).coerceAtLeast(1f)
+        val stepX = usableW / (samples.size - 1).coerceAtLeast(1)
+
+        val points = samples.mapIndexed { idx, value ->
+            val x = padX + idx * stepX
+            val normalized = (value / maxVal).coerceIn(0f, 1f)
+            val y = size.height - padY - normalized * usableH
+            Offset(x, y)
+        }
+
+        // Subtle horizontal mid-reference hairline
+        drawLine(
+            color = ext.hairlineBorder.copy(alpha = 0.65f),
+            start = Offset(padX, size.height / 2f),
+            end = Offset(size.width - padX, size.height / 2f),
+            strokeWidth = 0.8.dp.toPx()
+        )
+
+        val linePath = Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 0 until points.lastIndex) {
+                val p0 = points[i]
+                val p1 = points[i + 1]
+                val midX = (p0.x + p1.x) / 2f
+                cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+            }
+        }
+
+        val fillPath = Path().apply {
+            addPath(linePath)
+            lineTo(points.last().x, size.height)
+            lineTo(points.first().x, size.height)
+            close()
+        }
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = 0.28f),
+                    secondaryColor.copy(alpha = 0.06f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = size.height
+            )
+        )
+
+        drawPath(
+            path = linePath,
+            brush = Brush.horizontalGradient(
+                colors = listOf(accentColor, secondaryColor)
+            ),
+            style = Stroke(
+                width = 1.8.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+
+        val lastPt = points.last()
+        drawCircle(
+            color = secondaryColor.copy(alpha = 0.30f),
+            radius = 5.dp.toPx(),
+            center = lastPt
+        )
+        drawCircle(
+            color = secondaryColor,
+            radius = 2.4.dp.toPx(),
+            center = lastPt
+        )
+    }
+}
+

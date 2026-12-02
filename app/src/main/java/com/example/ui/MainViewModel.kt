@@ -8,11 +8,16 @@ import com.example.data.local.ArchiveItemEntity
 import com.example.data.local.CredentialsStore
 import com.example.data.local.SettingsStore
 import com.example.data.model.ArchiveStatus
+import com.example.data.model.ArchivingEngineMode
 import com.example.data.model.BatchSettings
+import com.example.data.model.BatteryPowerMode
 import com.example.data.model.S3Credentials
 import com.example.data.network.CdxApiClient
 import com.example.data.network.CdxLookupResult
 import com.example.data.network.CredentialsVerifyResult
+import com.example.data.network.HarvestOutcome
+import com.example.data.network.HarvestResult
+import com.example.data.network.LinkHarvesterClient
 import com.example.data.network.ServerLiveOverview
 import com.example.data.network.ServerTaskSnapshot
 import com.example.data.network.Spn2ApiClient
@@ -31,10 +36,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class AppTab {
     ARCHIVE,
@@ -43,8 +51,9 @@ enum class AppTab {
 }
 
 enum class ToolsSubTab(val label: String) {
-    CDX_CHECKER("CDX Lookup"),
-    SERVER_STATUS("SPN2 Server")
+    CDX_CHECKER("CDX Check"),
+    HARVESTER("Harvester"),
+    SERVER_STATUS("SPN2 Live")
 }
 
 enum class CdxResultFilter(val label: String) {
@@ -75,6 +84,11 @@ sealed interface UiEvent {
     data object BatchCompletedHaptic : UiEvent
 }
 
+data class DomainCountStat(
+    val domain: String,
+    val count: Int
+)
+
 data class ToolsUiState(
     val subTab: ToolsSubTab = ToolsSubTab.CDX_CHECKER,
     val cdxInputText: String = "",
@@ -84,6 +98,15 @@ data class ToolsUiState(
     val cdxTotalCount: Int = 0,
     val cdxResults: List<CdxLookupResult> = emptyList(),
     val cdxFilter: CdxResultFilter = CdxResultFilter.ALL,
+    // Link Harvester Engine (Sitemap XML / RSS / HTML Webpage)
+    val harvesterUrlInput: String = "",
+    val harvesterSameDomainOnly: Boolean = true,
+    val harvesterPathFilter: String = "",
+    val harvesterIsRunning: Boolean = false,
+    val harvesterStatusText: String = "",
+    val harvesterResult: HarvestResult? = null,
+    val harvesterError: String? = null,
+    // SPN2 Server Inspector
     val serverIsLoading: Boolean = false,
     val serverOverview: ServerLiveOverview? = null,
     val serverSyncedCount: Int = 0,
@@ -110,6 +133,7 @@ data class MainUiState(
     val itemPositions: Map<Long, Int> = emptyMap(),
     val activeQueueItems: List<ArchiveItemEntity> = emptyList(),
     val historyItems: List<ArchiveItemEntity> = emptyList(),
+    val topDomains: List<DomainCountStat> = emptyList(),
     val selectedDetailItem: ArchiveItemEntity? = null,
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historySearchQuery: String = "",
@@ -117,6 +141,12 @@ data class MainUiState(
     val selectedQueueIds: Set<Long> = emptySet(),
     val isHistorySelectionMode: Boolean = false,
     val selectedHistoryIds: Set<Long> = emptySet(),
+    val totalCount: Int = 0,
+    val queuedCount: Int = 0,
+    val workingCount: Int = 0,
+    val archivedCount: Int = 0,
+    val screenshotCount: Int = 0,
+    val failedCount: Int = 0,
     val olderThan24hCount: Int = 0,
     val olderBeyondLatest20Count: Int = 0,
     val inputText: String = "",
@@ -133,14 +163,6 @@ data class MainUiState(
     val showClearHistoryDialog: Boolean = false,
     val verificationState: KeyVerificationState = KeyVerificationState.Idle
 ) {
-    val totalCount: Int get() = allItems.size
-    val queuedCount: Int get() = allItems.count { it.status == ArchiveStatus.QUEUED }
-    val workingCount: Int get() = allItems.count {
-        it.status == ArchiveStatus.SUBMITTING || it.status == ArchiveStatus.PROCESSING
-    }
-    val archivedCount: Int get() = allItems.count { it.status == ArchiveStatus.ARCHIVED }
-    val screenshotCount: Int get() = allItems.count { !it.screenshotUrl.isNullOrBlank() }
-    val failedCount: Int get() = allItems.count { it.status == ArchiveStatus.FAILED }
     val resolvedCount: Int get() = archivedCount + failedCount
     val hasPendingWork: Boolean get() = queuedCount > 0 || workingCount > 0
     val isBatchActive: Boolean get() = workStatus.isRunning || workStatus.isEnqueued
@@ -178,6 +200,7 @@ class MainViewModel(
     private val settingsStore: SettingsStore,
     private val apiClient: Spn2ApiClient,
     private val cdxApiClient: CdxApiClient,
+    private val linkHarvesterClient: LinkHarvesterClient,
     private val workCoordinator: BatchWorkCoordinator
 ) : ViewModel() {
 
@@ -192,58 +215,115 @@ class MainViewModel(
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     private var cdxCheckJob: Job? = null
+    private var harvestJob: Job? = null
     private var wasRunningPreviously = false
     private var cancelledByUser = false
     private var lastReportedWorkerError: String? = null
 
-    private val coreFlow = combine(
-        repository.allItems,
-        credentialsStore.credentials,
-        settingsStore.settings,
-        workCoordinator.workStatus,
-        localState
-    ) { items, credentials, settings, workStatus, editor ->
-        CoreSnapshot(items, credentials, settings, workStatus, editor)
-    }
+    /**
+     * Stage 1 (Memoized): Heavy O(N log N) sorting, counts, and domain aggregation run ONLY
+     * when Room DB rows actually change — never on text typing or 1s worker progress ticks!
+     */
+    private val itemsMetricsFlow = repository.allItems
+        .map { items ->
+            val chronological = items.sortedWith(compareBy<ArchiveItemEntity> { it.createdAt }.thenBy { it.id })
+            val positionMap = HashMap<Long, Int>(chronological.size)
+            val itemsById = HashMap<Long, ArchiveItemEntity>(chronological.size)
+            val validSelectableIds = HashSet<Long>(chronological.size)
+            val domainCounts = HashMap<String, Int>()
 
-    val uiState: StateFlow<MainUiState> = combine(
-        coreFlow,
-        toolsState
-    ) { core, tools ->
-        val items = core.items
-        val credentials = core.credentials
-        val settings = core.settings
-        val workStatus = core.workStatus
-        val editor = core.editor
+            var queuedCount = 0
+            var workingCount = 0
+            var archivedCount = 0
+            var screenshotCount = 0
+            var failedCount = 0
+            var older24hCount = 0
+            var finishedTotal = 0
+            val cutoff24h = System.currentTimeMillis() - HOURS_24_MS
 
-        val chronological = items.sortedWith(compareBy<ArchiveItemEntity> { it.createdAt }.thenBy { it.id })
-        val positionMap = HashMap<Long, Int>(chronological.size)
-        chronological.forEachIndexed { idx, entity ->
-            positionMap[entity.id] = idx + 1
-        }
-
-        val activeQueue = chronological
-            .filter {
-                it.status == ArchiveStatus.SUBMITTING ||
-                    it.status == ArchiveStatus.PROCESSING ||
-                    it.status == ArchiveStatus.QUEUED
-            }
-            .sortedWith(
-                compareBy<ArchiveItemEntity> { item ->
-                    when (item.status) {
-                        ArchiveStatus.PROCESSING -> 0
-                        ArchiveStatus.SUBMITTING -> 1
-                        ArchiveStatus.QUEUED -> 2
-                        else -> 3
+            chronological.forEachIndexed { idx, entity ->
+                positionMap[entity.id] = idx + 1
+                itemsById[entity.id] = entity
+                validSelectableIds.add(entity.id)
+                if (!entity.screenshotUrl.isNullOrBlank()) screenshotCount++
+                when (entity.status) {
+                    ArchiveStatus.QUEUED -> queuedCount++
+                    ArchiveStatus.SUBMITTING, ArchiveStatus.PROCESSING -> workingCount++
+                    ArchiveStatus.ARCHIVED -> {
+                        archivedCount++
+                        finishedTotal++
+                        if (entity.updatedAt < cutoff24h) older24hCount++
                     }
-                }.thenBy { positionMap[it.id] ?: Int.MAX_VALUE }
-            )
+                    ArchiveStatus.FAILED -> {
+                        failedCount++
+                        finishedTotal++
+                        if (entity.updatedAt < cutoff24h) older24hCount++
+                    }
+                }
+                val host = entity.originalUrl.toHttpUrlOrNull()?.host?.lowercase()?.removePrefix("www.")
+                if (!host.isNullOrBlank()) {
+                    domainCounts[host] = (domainCounts[host] ?: 0) + 1
+                }
+            }
 
-        val query = editor.historySearchQuery.trim()
-        val historyFiltered = items
+            val activeQueue = chronological
+                .filter {
+                    it.status == ArchiveStatus.SUBMITTING ||
+                        it.status == ArchiveStatus.PROCESSING ||
+                        it.status == ArchiveStatus.QUEUED
+                }
+                .sortedWith(
+                    compareBy<ArchiveItemEntity> { item ->
+                        when (item.status) {
+                            ArchiveStatus.PROCESSING -> 0
+                            ArchiveStatus.SUBMITTING -> 1
+                            ArchiveStatus.QUEUED -> 2
+                            else -> 3
+                        }
+                    }.thenBy { positionMap[it.id] ?: Int.MAX_VALUE }
+                )
+
+            val validQueueIds = activeQueue.mapTo(HashSet(activeQueue.size)) { it.id }
+            val topDomains = domainCounts.entries
+                .sortedByDescending { it.value }
+                .take(8)
+                .map { DomainCountStat(domain = it.key, count = it.value) }
+
+            ItemsMetrics(
+                allItems = items,
+                itemsById = itemsById,
+                itemPositions = positionMap,
+                activeQueue = activeQueue,
+                validSelectableIds = validSelectableIds,
+                validQueueIds = validQueueIds,
+                queuedCount = queuedCount,
+                workingCount = workingCount,
+                archivedCount = archivedCount,
+                screenshotCount = screenshotCount,
+                failedCount = failedCount,
+                olderThan24hCount = older24hCount,
+                olderBeyondLatest20Count = (finishedTotal - KEEP_LATEST_DEFAULT).coerceAtLeast(0),
+                topDomains = topDomains
+            )
+        }
+        .flowOn(Dispatchers.Default)
+
+    /**
+     * Stage 2a (Memoized): History filter & search re-runs ONLY when DB or filter/query changes.
+     */
+    private val historyQueryFlow = localState
+        .map { it.historyFilter to it.historySearchQuery }
+        .distinctUntilChanged()
+
+    private val filteredHistoryFlow = combine(
+        itemsMetricsFlow,
+        historyQueryFlow
+    ) { metrics, (filter, rawQuery) ->
+        val query = rawQuery.trim()
+        metrics.allItems
             .asSequence()
             .filter { item ->
-                when (editor.historyFilter) {
+                when (filter) {
                     HistoryFilter.ALL -> true
                     HistoryFilter.WORKING ->
                         item.status == ArchiveStatus.SUBMITTING || item.status == ArchiveStatus.PROCESSING
@@ -257,7 +337,7 @@ class MainViewModel(
                 if (query.isEmpty()) {
                     true
                 } else {
-                    val posLabel = "#${positionMap[item.id] ?: 0}"
+                    val posLabel = "#${metrics.itemPositions[item.id] ?: 0}"
                     item.originalUrl.contains(query, ignoreCase = true) ||
                         item.snapshotUrl.orEmpty().contains(query, ignoreCase = true) ||
                         item.errorMessage.orEmpty().contains(query, ignoreCase = true) ||
@@ -275,49 +355,74 @@ class MainViewModel(
                 }.thenByDescending { it.updatedAt }
             )
             .toList()
+    }.flowOn(Dispatchers.Default)
 
-        val validSelectableIds = items.mapTo(HashSet()) { it.id }
-        val sanitizedHistorySelection = editor.selectedHistoryIds.intersect(validSelectableIds)
-        val validQueueIds = activeQueue.mapTo(HashSet()) { it.id }
-        val sanitizedQueueSelection = editor.selectedQueueIds.intersect(validQueueIds)
+    /**
+     * Stage 2b (Memoized): URL extraction runs ONLY when inputText or stripTracking changes.
+     */
+    private val parsedInputFlow = combine(
+        localState.map { it.inputText }.distinctUntilChanged(),
+        settingsStore.settings.map { it.stripTrackingParams }.distinctUntilChanged()
+    ) { text, stripTracking ->
+        UrlParser.extractUrlsDetailed(rawText = text, stripTrackingParams = stripTracking)
+    }.flowOn(Dispatchers.Default)
 
-        val now = System.currentTimeMillis()
-        val cutoff24h = now - HOURS_24_MS
-        val finishedItems = items.filter {
-            it.status == ArchiveStatus.ARCHIVED || it.status == ArchiveStatus.FAILED
+    private val baseStateFlow = combine(
+        itemsMetricsFlow,
+        filteredHistoryFlow,
+        parsedInputFlow,
+        credentialsStore.credentials,
+        settingsStore.settings
+    ) { metrics, historyFiltered, parsedInput, credentials, settings ->
+        BaseSnapshot(metrics, historyFiltered, parsedInput, credentials, settings)
+    }
+
+    val uiState: StateFlow<MainUiState> = combine(
+        baseStateFlow,
+        workCoordinator.workStatus,
+        localState,
+        toolsState
+    ) { base, workStatus, editor, tools ->
+        val metrics = base.metrics
+        val sanitizedHistorySelection = if (editor.selectedHistoryIds.isEmpty()) {
+            emptySet()
+        } else {
+            editor.selectedHistoryIds.intersect(metrics.validSelectableIds)
         }
-        val older24hCount = finishedItems.count { it.updatedAt < cutoff24h }
-        val olderBeyond20Count = (finishedItems.size - KEEP_LATEST_DEFAULT).coerceAtLeast(0)
-
-        val parsedInput = UrlParser.extractUrlsDetailed(
-            rawText = editor.inputText,
-            stripTrackingParams = settings.stripTrackingParams
-        )
-
-        val selectedItem = editor.selectedDetailItemId?.let { targetId ->
-            items.firstOrNull { it.id == targetId }
+        val sanitizedQueueSelection = if (editor.selectedQueueIds.isEmpty()) {
+            emptySet()
+        } else {
+            editor.selectedQueueIds.intersect(metrics.validQueueIds)
         }
+        val selectedItem = editor.selectedDetailItemId?.let { metrics.itemsById[it] }
 
         MainUiState(
             activeTab = editor.activeTab,
-            allItems = items,
-            itemPositions = positionMap,
-            activeQueueItems = activeQueue,
-            historyItems = historyFiltered,
+            allItems = metrics.allItems,
+            itemPositions = metrics.itemPositions,
+            activeQueueItems = metrics.activeQueue,
+            historyItems = base.historyFiltered,
+            topDomains = metrics.topDomains,
             selectedDetailItem = selectedItem,
             historyFilter = editor.historyFilter,
             historySearchQuery = editor.historySearchQuery,
-            isQueueSelectionMode = editor.isQueueSelectionMode && activeQueue.isNotEmpty(),
+            isQueueSelectionMode = editor.isQueueSelectionMode && metrics.activeQueue.isNotEmpty(),
             selectedQueueIds = sanitizedQueueSelection,
-            isHistorySelectionMode = editor.isHistorySelectionMode && items.isNotEmpty(),
+            isHistorySelectionMode = editor.isHistorySelectionMode && metrics.allItems.isNotEmpty(),
             selectedHistoryIds = sanitizedHistorySelection,
-            olderThan24hCount = older24hCount,
-            olderBeyondLatest20Count = olderBeyond20Count,
+            totalCount = metrics.allItems.size,
+            queuedCount = metrics.queuedCount,
+            workingCount = metrics.workingCount,
+            archivedCount = metrics.archivedCount,
+            screenshotCount = metrics.screenshotCount,
+            failedCount = metrics.failedCount,
+            olderThan24hCount = metrics.olderThan24hCount,
+            olderBeyondLatest20Count = metrics.olderBeyondLatest20Count,
             inputText = editor.inputText,
-            detectedInputUrls = parsedInput.urls,
-            cleanedTrackingCount = parsedInput.cleanedTrackingCount,
-            credentials = credentials,
-            settings = settings,
+            detectedInputUrls = base.parsedInput.urls,
+            cleanedTrackingCount = base.parsedInput.cleanedTrackingCount,
+            credentials = base.credentials,
+            settings = base.settings,
             workStatus = workStatus,
             tools = tools,
             showCredentialsSheet = editor.showCredentialsSheet,
@@ -327,7 +432,7 @@ class MainViewModel(
             showClearHistoryDialog = editor.showClearHistoryDialog,
             verificationState = editor.verificationState
         )
-    }.flowOn(Dispatchers.Default).stateIn(
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = MainUiState(
@@ -336,12 +441,29 @@ class MainViewModel(
         )
     )
 
-    private data class CoreSnapshot(
-        val items: List<ArchiveItemEntity>,
+    private data class ItemsMetrics(
+        val allItems: List<ArchiveItemEntity>,
+        val itemsById: Map<Long, ArchiveItemEntity>,
+        val itemPositions: Map<Long, Int>,
+        val activeQueue: List<ArchiveItemEntity>,
+        val validSelectableIds: Set<Long>,
+        val validQueueIds: Set<Long>,
+        val queuedCount: Int,
+        val workingCount: Int,
+        val archivedCount: Int,
+        val screenshotCount: Int,
+        val failedCount: Int,
+        val olderThan24hCount: Int,
+        val olderBeyondLatest20Count: Int,
+        val topDomains: List<DomainCountStat>
+    )
+
+    private data class BaseSnapshot(
+        val metrics: ItemsMetrics,
+        val historyFiltered: List<ArchiveItemEntity>,
+        val parsedInput: com.example.data.util.ParsedUrlResult,
         val credentials: S3Credentials,
-        val settings: BatchSettings,
-        val workStatus: BatchWorkStatus,
-        val editor: LocalEditorState
+        val settings: BatchSettings
     )
 
     init {
@@ -1414,6 +1536,203 @@ class MainViewModel(
         }
     }
 
+    fun setEngineMode(mode: ArchivingEngineMode) {
+        viewModelScope.launch {
+            settingsStore.setEngineMode(mode)
+            _events.emit(UiEvent.Snackbar("Engine switched to ${mode.label}", isSuccess = true))
+        }
+    }
+
+    fun setPowerMode(mode: BatteryPowerMode) {
+        viewModelScope.launch {
+            settingsStore.setPowerMode(mode)
+            _events.emit(UiEvent.Snackbar("Power mode: ${mode.label}", isSuccess = true))
+        }
+    }
+
+    fun setDomainInterleaving(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setDomainInterleaving(enabled)
+        }
+    }
+
+    fun setAutoRetryFailedOnce(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setAutoRetryFailedOnce(enabled)
+        }
+    }
+
+    fun onToggleHistoryDomainFilter(domain: String) {
+        localState.update { state ->
+            val next = if (state.historySearchQuery.equals(domain, ignoreCase = true)) "" else domain
+            state.copy(historySearchQuery = next)
+        }
+    }
+
+    fun inspectUrlInCdx(url: String) {
+        localState.update {
+            it.copy(
+                selectedDetailItemId = null,
+                activeTab = AppTab.TOOLS
+            )
+        }
+        toolsState.update {
+            it.copy(
+                subTab = ToolsSubTab.CDX_CHECKER,
+                cdxInputText = url,
+                cdxDetectedUrls = listOf(url)
+            )
+        }
+        runCdxCheck()
+    }
+
+    // --- Link Harvester Engine (Sitemap XML / RSS / HTML Webpage Extractor) ---
+
+    fun onHarvesterUrlChanged(text: String) {
+        toolsState.update {
+            it.copy(
+                harvesterUrlInput = text,
+                harvesterError = null
+            )
+        }
+    }
+
+    fun onHarvesterSameDomainChanged(enabled: Boolean) {
+        toolsState.update { it.copy(harvesterSameDomainOnly = enabled) }
+    }
+
+    fun onHarvesterPathFilterChanged(filter: String) {
+        toolsState.update { it.copy(harvesterPathFilter = filter) }
+    }
+
+    fun runLinkHarvest() {
+        val current = toolsState.value
+        val seed = current.harvesterUrlInput.trim()
+        if (seed.isEmpty()) {
+            notifyMessage("Paste a website, sitemap.xml, or RSS feed URL first.")
+            return
+        }
+        harvestJob?.cancel()
+        harvestJob = viewModelScope.launch {
+            toolsState.update {
+                it.copy(
+                    harvesterIsRunning = true,
+                    harvesterStatusText = "Connecting to target…",
+                    harvesterError = null
+                )
+            }
+            try {
+                val outcome = linkHarvesterClient.harvest(
+                    rawSeedUrl = seed,
+                    sameDomainOnly = current.harvesterSameDomainOnly,
+                    pathFilter = current.harvesterPathFilter,
+                    onProgress = { status ->
+                        toolsState.update { it.copy(harvesterStatusText = status) }
+                    }
+                )
+                when (outcome) {
+                    is HarvestOutcome.Success -> {
+                        toolsState.update {
+                            it.copy(
+                                harvesterIsRunning = false,
+                                harvesterStatusText = "",
+                                harvesterResult = outcome.result,
+                                harvesterError = null
+                            )
+                        }
+                        val count = outcome.result.urls.size
+                        val msg = if (count > 0) {
+                            "Harvested $count URL${if (count == 1) "" else "s"} (${outcome.result.sourceType.label})"
+                        } else {
+                            "No matching URLs found on that page."
+                        }
+                        _events.emit(UiEvent.Snackbar(msg, isSuccess = count > 0))
+                    }
+                    is HarvestOutcome.Error -> {
+                        toolsState.update {
+                            it.copy(
+                                harvesterIsRunning = false,
+                                harvesterStatusText = "",
+                                harvesterError = outcome.message
+                            )
+                        }
+                        _events.emit(UiEvent.Snackbar(outcome.message))
+                    }
+                }
+            } catch (ce: CancellationException) {
+                toolsState.update {
+                    it.copy(harvesterIsRunning = false, harvesterStatusText = "")
+                }
+                throw ce
+            }
+        }
+    }
+
+    fun cancelLinkHarvest() {
+        harvestJob?.cancel()
+        toolsState.update {
+            it.copy(harvesterIsRunning = false, harvesterStatusText = "")
+        }
+    }
+
+    fun queueHarvestedUrls() {
+        val urls = toolsState.value.harvesterResult?.urls.orEmpty()
+        if (urls.isEmpty()) {
+            notifyMessage("No harvested URLs to queue yet.")
+            return
+        }
+        viewModelScope.launch {
+            val stripTracking = settingsStore.current().stripTrackingParams
+            val normalized = if (stripTracking) {
+                UrlParser.extractUrls(urls.joinToString("\n"), stripTrackingParams = true)
+            } else {
+                urls
+            }
+            val result = repository.enqueueUrls(normalized)
+            localState.update { it.copy(activeTab = AppTab.ARCHIVE) }
+            val msg = when {
+                result.addedCount > 0 && result.duplicateCount > 0 ->
+                    "Queued ${result.addedCount} harvested URLs (${result.duplicateCount} duplicates skipped)"
+                result.addedCount > 0 ->
+                    "Queued ${result.addedCount} harvested URL${if (result.addedCount == 1) "" else "s"}"
+                else ->
+                    "All ${result.duplicateCount} harvested URLs are already in your queue"
+            }
+            _events.emit(UiEvent.Snackbar(msg, isSuccess = result.addedCount > 0))
+        }
+    }
+
+    fun sendHarvestedToCdx() {
+        val urls = toolsState.value.harvesterResult?.urls.orEmpty()
+        if (urls.isEmpty()) {
+            notifyMessage("No harvested URLs to inspect.")
+            return
+        }
+        toolsState.update {
+            it.copy(
+                subTab = ToolsSubTab.CDX_CHECKER,
+                cdxInputText = urls.joinToString("\n"),
+                cdxDetectedUrls = urls
+            )
+        }
+        notifyMessage("Loaded ${urls.size} harvested URLs into CDX Check", isSuccess = true)
+    }
+
+    fun getHarvestedUrlsText(): String =
+        toolsState.value.harvesterResult?.urls.orEmpty().joinToString("\n")
+
+    fun clearHarvesterResults() {
+        harvestJob?.cancel()
+        toolsState.update {
+            it.copy(
+                harvesterIsRunning = false,
+                harvesterStatusText = "",
+                harvesterResult = null,
+                harvesterError = null
+            )
+        }
+    }
+
     fun setCaptureScreenshot(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.setCaptureScreenshot(enabled)
@@ -1490,6 +1809,7 @@ class MainViewModel(
                 settingsStore = container.settingsStore,
                 apiClient = container.spn2ApiClient,
                 cdxApiClient = container.cdxApiClient,
+                linkHarvesterClient = container.linkHarvesterClient,
                 workCoordinator = container.batchWorkCoordinator
             ) as T
         }

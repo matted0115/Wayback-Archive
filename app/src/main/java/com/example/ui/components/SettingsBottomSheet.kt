@@ -18,13 +18,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Http
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +55,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.ArchivingEngineMode
 import com.example.data.model.BatchSettings
+import com.example.data.model.BatteryPowerMode
 import com.example.ui.theme.WaybackTheme
 import kotlin.math.roundToInt
 
@@ -61,6 +69,10 @@ import kotlin.math.roundToInt
 fun SettingsBottomSheet(
     settings: BatchSettings,
     onDismiss: () -> Unit,
+    onEngineModeChanged: (ArchivingEngineMode) -> Unit,
+    onPowerModeChanged: (BatteryPowerMode) -> Unit,
+    onDomainInterleavingChanged: (Boolean) -> Unit,
+    onAutoRetryFailedOnceChanged: (Boolean) -> Unit,
     onCooldownChanged: (Int) -> Unit,
     onConcurrencyChanged: (Int) -> Unit,
     onApplySpeedPreset: (cooldownSeconds: Int, maxConcurrency: Int, smartAutoPace: Boolean) -> Unit,
@@ -127,8 +139,171 @@ fun SettingsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Burst slot-filling, screenshots, indexing & URL rules",
+                        text = "Engines, adaptive battery control, screenshots & URL rules",
                         style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // 0A. Archiving Engine Mode Selector
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceGlass,
+                border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Archiving Engine",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    ArchivingEngineMode.entries.forEach { mode ->
+                        val selected = settings.engineMode == mode
+                        val (icon, accent, container) = when (mode) {
+                            ArchivingEngineMode.TURBO_BURST -> Triple(Icons.Rounded.Bolt, ext.cyanAccent, ext.cyanContainer)
+                            ArchivingEngineMode.HYBRID_CDX_SPN2 -> Triple(Icons.Rounded.TravelExplore, ext.violetAccent, ext.violetContainer)
+                            ArchivingEngineMode.STEALTH_SAFE -> Triple(Icons.Rounded.Shield, ext.amberAccent, ext.amberContainer)
+                        }
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onEngineModeChanged(mode)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("engine_mode_${mode.id}"),
+                            shape = RoundedCornerShape(15.dp),
+                            color = if (selected) container.copy(alpha = 0.65f) else ext.surfaceObsidian,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) accent.copy(alpha = 0.72f) else ext.hairlineBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = if (selected) accent.copy(alpha = 0.22f) else ext.surfaceElevated,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = mode.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 0B. Battery & Background Power Engine
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.surfaceGlass,
+                border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = ext.emeraldAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Battery & Background Power",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BatteryPowerMode.entries.forEach { mode ->
+                            val selected = settings.powerMode == mode
+                            val accent = when (mode) {
+                                BatteryPowerMode.ADAPTIVE_ECO -> ext.emeraldAccent
+                                BatteryPowerMode.MAX_PERFORMANCE -> ext.cyanAccent
+                                BatteryPowerMode.ULTRA_SAVER -> ext.amberAccent
+                            }
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPowerModeChanged(mode)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("power_mode_${mode.id}"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) accent.copy(alpha = 0.18f) else ext.surfaceObsidian,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (selected) accent.copy(alpha = 0.72f) else ext.hairlineBorder
+                                )
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = mode.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = settings.powerMode.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -512,6 +687,38 @@ fun SettingsBottomSheet(
                     onSkipFirstArchiveChanged(it)
                 },
                 testTag = "toggle_skip_first_archive"
+            )
+
+            // 10. Domain Interleaving Scheduler
+            OptionToggleCard(
+                icon = Icons.Rounded.Hub,
+                accent = ext.emeraldAccent,
+                accentContainer = ext.emeraldContainer,
+                title = "Domain-Interleaved Scheduling",
+                subtitle = "Spreads parallel bursts across different websites simultaneously to avoid per-host WAF blocks & 429s.",
+                paramTag = if (settings.domainInterleaving) "Active · Multi-host fair interleaving" else "Off · Strict FIFO order",
+                checked = settings.domainInterleaving,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDomainInterleavingChanged(it)
+                },
+                testTag = "toggle_domain_interleaving"
+            )
+
+            // 11. Smart Auto-Recovery Pass
+            OptionToggleCard(
+                icon = Icons.Rounded.Refresh,
+                accent = ext.amberAccent,
+                accentContainer = ext.amberContainer,
+                title = "Auto-Recover Transient Failures",
+                subtitle = "Automatically runs one gentle retry pass at the end of a batch for timeouts or 5xx hiccups (skips permanent 403/404 blocks).",
+                paramTag = if (settings.autoRetryFailedOnce) "Active · 1 automatic end-of-batch pass" else "Off · Manual retry only",
+                checked = settings.autoRetryFailedOnce,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAutoRetryFailedOnceChanged(it)
+                },
+                testTag = "toggle_auto_retry_failed"
             )
 
             Spacer(modifier = Modifier.height(2.dp))

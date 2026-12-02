@@ -48,6 +48,16 @@ interface ArchiveItemDao {
     @Query("SELECT * FROM archive_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ArchiveItemEntity?
 
+    @Query("SELECT * FROM archive_items WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<ArchiveItemEntity>
+
+    @Query("SELECT * FROM archive_items WHERE status = :failed AND retryCount <= :maxRetries ORDER BY updatedAt ASC LIMIT :limit")
+    suspend fun getRetryableFailedBatch(
+        maxRetries: Int = 1,
+        limit: Int = 60,
+        failed: ArchiveStatus = ArchiveStatus.FAILED
+    ): List<ArchiveItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(items: List<ArchiveItemEntity>): List<Long>
 

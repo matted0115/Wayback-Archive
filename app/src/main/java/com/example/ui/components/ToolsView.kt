@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -110,6 +112,16 @@ fun ToolsView(
     onExportCdxCsv: () -> Unit,
     onRetryCdxErrors: () -> Unit,
     onClearCdxResults: () -> Unit,
+    onHarvesterUrlChanged: (String) -> Unit,
+    onPasteHarvesterClipboard: () -> Unit,
+    onHarvesterSameDomainChanged: (Boolean) -> Unit,
+    onHarvesterPathFilterChanged: (String) -> Unit,
+    onRunLinkHarvest: () -> Unit,
+    onCancelLinkHarvest: () -> Unit,
+    onQueueHarvestedUrls: () -> Unit,
+    onSendHarvestedToCdx: () -> Unit,
+    onCopyHarvestedUrls: () -> Unit,
+    onClearHarvesterResults: () -> Unit,
     onRefreshLiveServer: () -> Unit,
     onManualJobIdChanged: (String) -> Unit,
     onLookupManualJob: () -> Unit,
@@ -129,7 +141,7 @@ fun ToolsView(
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
-        // Sub-mode switcher: CDX Lookup | SPN2 Server
+        // Sub-mode switcher: CDX Check | Harvester | SPN2 Live
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -158,6 +170,18 @@ fun ToolsView(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tools_subtab_cdx")
+                )
+                ToolsSubTabPill(
+                    icon = Icons.Rounded.Hub,
+                    label = ToolsSubTab.HARVESTER.label,
+                    selected = tools.subTab == ToolsSubTab.HARVESTER,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectSubTab(ToolsSubTab.HARVESTER)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tools_subtab_harvester")
                 )
                 ToolsSubTabPill(
                     icon = Icons.Rounded.Dns,
@@ -209,6 +233,23 @@ fun ToolsView(
                     onOpenUrl = onOpenUrl
                 )
 
+                ToolsSubTab.HARVESTER -> LinkHarvesterPanel(
+                    tools = tools,
+                    isLandscape = isLandscape,
+                    onUrlChanged = onHarvesterUrlChanged,
+                    onPasteClipboard = onPasteHarvesterClipboard,
+                    onSameDomainChanged = onHarvesterSameDomainChanged,
+                    onPathFilterChanged = onHarvesterPathFilterChanged,
+                    onRunHarvest = onRunLinkHarvest,
+                    onCancelHarvest = onCancelLinkHarvest,
+                    onQueueHarvested = onQueueHarvestedUrls,
+                    onSendToCdx = onSendHarvestedToCdx,
+                    onCopyAll = onCopyHarvestedUrls,
+                    onClearResults = onClearHarvesterResults,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+
                 ToolsSubTab.SERVER_STATUS -> Spn2ServerPanel(
                     tools = tools,
                     isConfigured = uiState.credentials.isConfigured,
@@ -252,7 +293,7 @@ private fun ToolsSubTabPill(
         border = if (selected) BorderStroke(1.dp, ext.cyanAccent.copy(alpha = 0.4f)) else null
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -260,15 +301,16 @@ private fun ToolsSubTabPill(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = fg,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1811,6 +1853,660 @@ private fun SmallToolChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun LinkHarvesterPanel(
+    tools: ToolsUiState,
+    isLandscape: Boolean,
+    onUrlChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onSameDomainChanged: (Boolean) -> Unit,
+    onPathFilterChanged: (String) -> Unit,
+    onRunHarvest: () -> Unit,
+    onCancelHarvest: () -> Unit,
+    onQueueHarvested: () -> Unit,
+    onSendToCdx: () -> Unit,
+    onCopyAll: () -> Unit,
+    onClearResults: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val result = tools.harvesterResult
+    val urls = result?.urls.orEmpty()
+
+    if (isLandscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.45f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HarvesterInputCard(
+                    tools = tools,
+                    onUrlChanged = onUrlChanged,
+                    onPasteClipboard = onPasteClipboard,
+                    onSameDomainChanged = onSameDomainChanged,
+                    onPathFilterChanged = onPathFilterChanged,
+                    onRunHarvest = onRunHarvest,
+                    onCancelHarvest = onCancelHarvest
+                )
+                if (!tools.harvesterError.isNullOrBlank()) {
+                    HarvesterErrorCard(error = tools.harvesterError)
+                }
+                if (result != null) {
+                    HarvesterSummaryCard(
+                        tools = tools,
+                        onQueueHarvested = onQueueHarvested,
+                        onSendToCdx = onSendToCdx,
+                        onCopyAll = onCopyAll,
+                        onClearResults = onClearResults
+                    )
+                }
+            }
+
+            if (urls.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ext.surfaceGlass,
+                        border = BorderStroke(
+                            1.dp,
+                            Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+                        )
+                    ) {
+                        Text(
+                            text = "Enter a sitemap.xml, RSS/Atom feed, or webpage URL on the left to harvest links for instant batch archiving.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight()
+                        .testTag("harvester_results_list"),
+                    contentPadding = PaddingValues(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(
+                        items = urls,
+                        key = { idx, url -> "${idx}_$url" },
+                        contentType = { _, _ -> "harvested_url_card" }
+                    ) { idx, url ->
+                        HarvestedUrlCard(
+                            index = idx + 1,
+                            url = url,
+                            onCopyUrl = onCopyUrl,
+                            onOpenUrl = onOpenUrl
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("harvester_results_list"),
+        contentPadding = PaddingValues(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "harvester_input_card") {
+            HarvesterInputCard(
+                tools = tools,
+                onUrlChanged = onUrlChanged,
+                onPasteClipboard = onPasteClipboard,
+                onSameDomainChanged = onSameDomainChanged,
+                onPathFilterChanged = onPathFilterChanged,
+                onRunHarvest = onRunHarvest,
+                onCancelHarvest = onCancelHarvest
+            )
+        }
+
+        if (!tools.harvesterError.isNullOrBlank()) {
+            item(key = "harvester_error_card") {
+                HarvesterErrorCard(error = tools.harvesterError)
+            }
+        }
+
+        if (result != null) {
+            item(key = "harvester_summary_card") {
+                HarvesterSummaryCard(
+                    tools = tools,
+                    onQueueHarvested = onQueueHarvested,
+                    onSendToCdx = onSendToCdx,
+                    onCopyAll = onCopyAll,
+                    onClearResults = onClearResults
+                )
+            }
+
+            itemsIndexed(
+                items = urls,
+                key = { idx, url -> "${idx}_$url" },
+                contentType = { _, _ -> "harvested_url_card" }
+            ) { idx, url ->
+                HarvestedUrlCard(
+                    index = idx + 1,
+                    url = url,
+                    onCopyUrl = onCopyUrl,
+                    onOpenUrl = onOpenUrl
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HarvesterInputCard(
+    tools: ToolsUiState,
+    onUrlChanged: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onSameDomainChanged: (Boolean) -> Unit,
+    onPathFilterChanged: (String) -> Unit,
+    onRunHarvest: () -> Unit,
+    onCancelHarvest: () -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Site & Sitemap Link Harvester",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Auto-extracts URLs from XML sitemaps, sitemap indexes, RSS/Atom feeds, or live HTML pages.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = tools.harvesterUrlInput,
+                onValueChange = onUrlChanged,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("harvester_url_input"),
+                placeholder = {
+                    Text(
+                        text = "https://example.com/sitemap.xml or blog URL…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ext.textMuted
+                    )
+                },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.background,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                    focusedBorderColor = ext.cyanAccent,
+                    unfocusedBorderColor = ext.hairlineBorderStrong,
+                    cursorColor = ext.cyanAccent
+                ),
+                trailingIcon = {
+                    if (tools.harvesterUrlInput.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onUrlChanged("") },
+                            modifier = Modifier.testTag("harvester_clear_input_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear target URL",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onPasteClipboard,
+                            modifier = Modifier.testTag("harvester_paste_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = "Paste target URL",
+                                tint = ext.cyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSameDomainChanged(!tools.harvesterSameDomainOnly)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (tools.harvesterSameDomainOnly) ext.emeraldContainer else ext.surfaceElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (tools.harvesterSameDomainOnly) {
+                            ext.emeraldAccent.copy(alpha = 0.52f)
+                        } else {
+                            ext.hairlineBorderStrong
+                        }
+                    ),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .testTag("harvester_same_domain_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = if (tools.harvesterSameDomainOnly) {
+                                ext.emeraldAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (tools.harvesterSameDomainOnly) "Same Host" else "All Hosts",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (tools.harvesterSameDomainOnly) {
+                                ext.emeraldAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = tools.harvesterPathFilter,
+                    onValueChange = onPathFilterChanged,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("harvester_path_filter_input"),
+                    placeholder = {
+                        Text(
+                            text = "Path filter (e.g. /blog/)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        focusedBorderColor = ext.cyanAccent,
+                        unfocusedBorderColor = ext.hairlineBorderStrong,
+                        cursorColor = ext.cyanAccent
+                    )
+                )
+            }
+
+            if (tools.harvesterIsRunning) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tools.harvesterStatusText.ifBlank { "Scanning target URL…" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ext.cyanAccent,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    ActiveCaptureShimmerBar(
+                        accentColor = ext.cyanAccent,
+                        secondaryColor = ext.emeraldAccent
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onCancelHarvest()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("harvester_stop_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.coralError)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Stop Harvest",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRunHarvest()
+                    },
+                    enabled = tools.harvesterUrlInput.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("harvester_run_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.cyanAccent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = ext.surfaceElevated,
+                        disabledContentColor = ext.textMuted
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Hub,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Harvest Links",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HarvesterErrorCard(error: String) {
+    val ext = WaybackTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ext.coralErrorContainer,
+        border = BorderStroke(1.dp, ext.coralError.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = ext.coralError,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun HarvesterSummaryCard(
+    tools: ToolsUiState,
+    onQueueHarvested: () -> Unit,
+    onSendToCdx: () -> Unit,
+    onCopyAll: () -> Unit,
+    onClearResults: () -> Unit
+) {
+    val result = tools.harvesterResult ?: return
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+    val count = result.urls.size
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MetricTile(
+                label = "Discovered",
+                value = count.toString(),
+                accent = if (count > 0) ext.emeraldAccent else ext.amberAccent,
+                modifier = Modifier.weight(1f)
+            )
+            MetricTile(
+                label = "Source",
+                value = result.sourceType.label,
+                accent = ext.cyanAccent,
+                modifier = Modifier.weight(1.35f)
+            )
+            if (result.childSitemapsScanned > 0) {
+                MetricTile(
+                    label = "Sub-Maps",
+                    value = result.childSitemapsScanned.toString(),
+                    accent = ext.indigoAccent,
+                    modifier = Modifier.weight(0.85f)
+                )
+            }
+        }
+
+        if (result.truncated) {
+            Text(
+                text = "Reached 2,500-URL harvest cap. Add a Path Filter to target a specific section.",
+                style = MaterialTheme.typography.labelSmall,
+                color = ext.amberAccent
+            )
+        }
+
+        if (count > 0) {
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onQueueHarvested()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("harvester_queue_all_button"),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.emeraldAccent,
+                    contentColor = MaterialTheme.colorScheme.onSecondary
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Queue $count Harvested URL${if (count == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SmallToolChip(
+                    icon = Icons.Rounded.TravelExplore,
+                    label = "Check on CDX",
+                    accentColor = ext.cyanAccent,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSendToCdx()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("harvester_send_cdx_button")
+                )
+                SmallToolChip(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "Copy All",
+                    accentColor = ext.emeraldAccent,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCopyAll()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("harvester_copy_all_button")
+                )
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClearResults()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("harvester_clear_results_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Clear harvested links",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HarvestedUrlCard(
+    index: Int,
+    url: String,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val ext = WaybackTheme.extendedColors
+    val haptics = LocalHapticFeedback.current
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ext.surfaceGlass,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(listOf(ext.specularEdge, ext.hairlineBorder))
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = ext.surfaceElevated,
+                border = BorderStroke(1.dp, ext.hairlineBorderStrong)
+            ) {
+                Text(
+                    text = "#$index",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = ext.cyanAccent,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+            Text(
+                text = url,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = JetBrainsMonoFamily,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCopyUrl(url)
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy harvested URL",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenUrl(url)
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = "Open harvested URL",
+                    tint = ext.cyanAccent,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
         }
     }
 }

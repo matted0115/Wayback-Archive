@@ -4,10 +4,13 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -20,9 +23,13 @@ import com.example.R
 import com.example.WaybackBatchApplication
 import com.example.data.local.ArchiveItemEntity
 import com.example.data.model.ArchiveStatus
+import com.example.data.model.ArchivingEngineMode
 import com.example.data.model.BatchSettings
+import com.example.data.model.BatteryPowerMode
+import com.example.data.network.CdxLookupResult
 import com.example.data.network.Spn2PollResult
 import com.example.data.network.Spn2SubmitResult
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -74,6 +81,18 @@ class BatchArchiveWorker(
         var checkedMidFlightRecovery: Boolean = false
     )
 
+    private data class PowerProfile(
+        val isEcoActive: Boolean,
+        val pollFastMs: Long,
+        val pollSteadyMs: Long,
+        val slotProbeFastMs: Long,
+        val slotProbeSteadyMs: Long,
+        val progressMinRefreshMs: Long,
+        val notifMinRefreshMs: Long,
+        val idleSleepCapMs: Long,
+        val maxBurstCap: Int
+    )
+
     private class PipelineState(
         val batchStartedMs: Long,
         var learnedMinGapMs: Long
@@ -81,7 +100,9 @@ class BatchArchiveWorker(
         val trackedJobs = mutableListOf<TrackedJob>()
         val retryAttemptsByItem = mutableMapOf<Long, Int>()
         val itemNotBeforeMs = mutableMapOf<Long, Long>()
+        val hostNotBeforeMs = mutableMapOf<String, Long>()
         val completedTimestampsMs = ArrayDeque<Long>()
+        val throughputHistory = ArrayDeque<Float>()
 
         var lastSubmitAtMs: Long = 0L
         var nextAllowedSubmitAtMs: Long = 0L
@@ -90,6 +111,11 @@ class BatchArchiveWorker(
         var consecutiveCleanSubmits: Int = 0
         var latestSubmittedUrl: String = ""
         var isSubmittingNow: Boolean = false
+        var cdxSkippedCount: Int = 0
+        var cdxCheckedIds = HashSet<Long>()
+        var cdxBackoffUntilMs: Long = 0L
+        var autoRecoveryPassRan: Boolean = false
+        var lastSparklineSampleMs: Long = 0L
 
         // Real-time server slot telemetry refreshed asynchronously (never blocks submits!)
         var serverAvailableSlots: Int? = null
@@ -302,7 +328,11 @@ class BatchArchiveWorker(
                 return
             }
 
-            val userGapMs = activeSettings.cooldownSeconds * 1_000L
+            val powerProfile = resolvePowerProfile(activeSettings)
+            val userGapMs = when (activeSettings.engineMode) {
+                ArchivingEngineMode.STEALTH_SAFE -> maxOf(activeSettings.cooldownSeconds * 1_000L, 3_500L)
+                else -> activeSettings.cooldownSeconds * 1_000L
+            }
             val minAllowedGapMs = if (activeSettings.smartAutoPace) {
                 maxOf(userGapMs, SMART_FLOOR_GAP_MS)
             } else {
@@ -311,15 +341,10 @@ class BatchArchiveWorker(
 
             val now = System.currentTimeMillis()
             val snap = stateMutex.withLock {
-                // If user lowered cooldown slider below learnedMinGapMs and we're not in active 429 backoff,
-                // honor the faster setting immediately.
                 if (state.consecutiveRateLimits == 0 && state.learnedMinGapMs > maxOf(userGapMs, SMART_INITIAL_GAP_MS)) {
                     state.learnedMinGapMs = maxOf(userGapMs, minAllowedGapMs)
                 }
                 val baseCeiling = computeTrackedCeiling(activeSettings)
-                // Breakthrough: if SPN2 explicitly reports free server slots right now,
-                // allow submitting beyond the local tracked ceiling (up to HARD_MAX_TRACKED)
-                // because server slots free up BEFORE `/save/status` reports completion!
                 val hasConfirmedFreeSlot = (state.serverAvailableSlots ?: -1) > 0 && !activeSettings.captureOutlinks
                 val effectiveCeiling = if (hasConfirmedFreeSlot) {
                     maxOf(baseCeiling, HARD_MAX_TRACKED)
@@ -336,68 +361,108 @@ class BatchArchiveWorker(
                         userGapMs
                     },
                     activeIds = state.trackedJobs.mapTo(HashSet()) { it.itemId },
-                    notBeforeSnapshot = HashMap(state.itemNotBeforeMs)
+                    notBeforeSnapshot = HashMap(state.itemNotBeforeMs),
+                    hostNotBeforeSnapshot = HashMap(state.hostNotBeforeMs)
                 )
             }
 
-            val queuedCandidates = repository.getQueuedBatch(limit = 40)
+            val queuedCandidates = repository.getQueuedBatch(limit = 120)
             val readyCandidates = queuedCandidates.filter { candidate ->
-                candidate.id !in snap.activeIds && (snap.notBeforeSnapshot[candidate.id] ?: 0L) <= now
+                val host = extractHost(candidate.originalUrl)
+                candidate.id !in snap.activeIds &&
+                    (snap.notBeforeSnapshot[candidate.id] ?: 0L) <= now &&
+                    (host == null || (snap.hostNotBeforeSnapshot[host] ?: 0L) <= now)
             }
 
             if (queuedCandidates.isEmpty()) {
                 if (snap.trackedCount == 0) {
+                    // Optional single smart auto-recovery pass for transient failures
+                    val recoveredCount = maybeQueueTransientAutoRecovery(
+                        activeSettings = activeSettings,
+                        state = state,
+                        stateMutex = stateMutex
+                    )
+                    if (recoveredCount > 0) {
+                        continue
+                    }
                     return
                 }
-                emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
-                withTimeoutOrNull(850L) { submitterWake.receive() }
+                emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs, activeSettings, powerProfile)
+                withTimeoutOrNull(powerProfile.idleSleepCapMs.coerceAtMost(2_500L)) { submitterWake.receive() }
                 continue
             }
 
             val waitTargetMs = when {
-                snap.trackedCount >= snap.effectiveCeiling -> now + 900L
+                snap.trackedCount >= snap.effectiveCeiling -> now + powerProfile.idleSleepCapMs.coerceAtMost(2_200L)
                 snap.nextAllowedMs > now -> snap.nextAllowedMs
                 readyCandidates.isEmpty() -> {
-                    val earliestRetry = queuedCandidates
+                    val earliestItemRetry = queuedCandidates
                         .filter { it.id !in snap.activeIds }
                         .mapNotNull { snap.notBeforeSnapshot[it.id] }
                         .filter { it > now }
                         .minOrNull()
-                    earliestRetry ?: (now + 700L)
+                    val earliestHostRetry = queuedCandidates
+                        .filter { it.id !in snap.activeIds }
+                        .mapNotNull { extractHost(it.originalUrl)?.let { h -> snap.hostNotBeforeSnapshot[h] } }
+                        .filter { it > now }
+                        .minOrNull()
+                    listOfNotNull(earliestItemRetry, earliestHostRetry).minOrNull() ?: (now + 900L)
                 }
                 else -> 0L
             }
 
             if (waitTargetMs > now) {
-                emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
-                val sleepMs = (waitTargetMs - now).coerceIn(80L, 1_500L)
+                emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs, activeSettings, powerProfile)
+                val sleepMs = (waitTargetMs - now).coerceIn(100L, powerProfile.idleSleepCapMs)
                 withTimeoutOrNull(sleepMs) { submitterWake.receive() }
                 continue
             }
 
-            // Parallel Burst Slot-Filler: when SPN2 has multiple free slots (or Instant 0s mode
-            // with clean history), dispatch up to 3 POST /save requests in one RTT instead of
-            // waiting serially for each network round-trip!
+            // Hybrid CDX + SPN2 Engine: pre-check candidates against Wayback CDX so already-archived
+            // URLs complete in milliseconds without spending SPN2 slots or daily capture quota!
+            var filteredReady = readyCandidates
+            if (activeSettings.engineMode == ArchivingEngineMode.HYBRID_CDX_SPN2 &&
+                !activeSettings.captureScreenshot &&
+                now >= stateMutex.withLock { state.cdxBackoffUntilMs }
+            ) {
+                filteredReady = runHybridCdxPreFilter(
+                    candidates = readyCandidates,
+                    state = state,
+                    stateMutex = stateMutex
+                )
+                if (filteredReady.isEmpty()) {
+                    emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs, activeSettings, powerProfile)
+                    continue
+                }
+            }
+
+            // Parallel Burst Slot-Filler + Domain-Interleaving Scheduler:
+            // Picks distinct hosts across the parallel burst so origin WAFs/429s never choke throughput.
             val roomLeft = (snap.effectiveCeiling - snap.trackedCount).coerceAtLeast(1)
             val burstLimit = stateMutex.withLock {
                 val avail = state.serverAvailableSlots
                 when {
                     activeSettings.captureOutlinks -> 1
+                    activeSettings.engineMode == ArchivingEngineMode.STEALTH_SAFE -> 1
                     state.consecutiveRateLimits > 0 || state.consecutiveSlotWaits > 0 -> 1
                     activeSettings.cooldownSeconds == 0 -> {
-                        val slotCap = if (avail != null && avail > 0) avail else MAX_PARALLEL_BURST
-                        minOf(MAX_PARALLEL_BURST, roomLeft, slotCap).coerceAtLeast(1)
+                        val slotCap = if (avail != null && avail > 0) avail else powerProfile.maxBurstCap
+                        minOf(powerProfile.maxBurstCap, roomLeft, slotCap).coerceAtLeast(1)
                     }
                     activeSettings.smartAutoPace && avail != null && avail >= 2 -> {
-                        minOf(2, roomLeft, avail).coerceAtLeast(1)
+                        minOf(min(2, powerProfile.maxBurstCap), roomLeft, avail).coerceAtLeast(1)
                     }
                     else -> 1
                 }
             }
 
-            val dispatchBatch = readyCandidates
-                .take(burstLimit)
-                .filter { repository.exists(it.id) }
+            val selectedCandidates = if (activeSettings.domainInterleaving && burstLimit > 1) {
+                pickDomainInterleavedBatch(filteredReady, burstLimit)
+            } else {
+                filteredReady.take(burstLimit)
+            }
+            val existingMap = repository.getByIds(selectedCandidates.map { it.id })
+            val dispatchBatch = selectedCandidates.filter { it.id in existingMap }
             if (dispatchBatch.isEmpty()) continue
 
             dispatchBatch.forEach { repository.markSubmitting(it.id) }
@@ -405,7 +470,7 @@ class BatchArchiveWorker(
                 state.isSubmittingNow = true
                 state.latestSubmittedUrl = dispatchBatch.last().originalUrl
             }
-            emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
+            emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs, activeSettings, powerProfile)
 
             val creds = credentialsStore.current()
             val resultsWithCandidates = if (dispatchBatch.size == 1) {
@@ -468,7 +533,7 @@ class BatchArchiveWorker(
                 )
             }
 
-            emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs)
+            emitTelemetryAndNotification(state, stateMutex, telemetryMutex, userGapMs, activeSettings, powerProfile)
         }
     }
 
@@ -636,6 +701,11 @@ class BatchArchiveWorker(
                 }
                 stateMutex.withLock {
                     state.nextAllowedSubmitAtMs = maxOf(state.nextAllowedSubmitAtMs, afterSubmitMs + 1_500L)
+                    if (activeSettings.domainInterleaving) {
+                        extractHost(candidate.originalUrl)?.let { host ->
+                            state.hostNotBeforeMs[host] = afterSubmitMs + HOST_ERROR_COOLDOWN_MS
+                        }
+                    }
                 }
                 scheduleItemRetryOrFail(
                     itemId = candidate.id,
@@ -696,13 +766,15 @@ class BatchArchiveWorker(
                 return
             }
 
-            // 1. Background live free-slot refresh (non-blocking to submits!)
+            val powerProfile = resolvePowerProfile(activeSettings)
+
+            // 1. Background live free-slot refresh (non-blocking & battery-adaptive!)
             val nowForSlots = System.currentTimeMillis()
             val (needsSlotRefresh, trackedCountNow) = stateMutex.withLock {
                 val interval = if (state.consecutiveSlotWaits > 0 || (state.serverAvailableSlots ?: 1) <= 0) {
-                    FAST_SLOT_PROBE_INTERVAL_MS
+                    powerProfile.slotProbeFastMs
                 } else {
-                    STEADY_SLOT_PROBE_INTERVAL_MS
+                    powerProfile.slotProbeSteadyMs
                 }
                 val stale = (nowForSlots - state.lastSlotCheckAtMs) >= interval
                 Pair(stale, state.trackedJobs.size)
@@ -863,7 +935,8 @@ class BatchArchiveWorker(
                             job = job,
                             pollResult = pollResult,
                             completedNowMs = completedNowMs,
-                            effectiveGapMs = effectiveGapMs
+                            effectiveGapMs = effectiveGapMs,
+                            powerProfile = powerProfile
                         )
                         if (removed) freedAnyJob = true
                     }
@@ -878,16 +951,18 @@ class BatchArchiveWorker(
                 state = state,
                 stateMutex = stateMutex,
                 telemetryMutex = telemetryMutex,
-                userGapMs = activeSettings.cooldownSeconds * 1_000L
+                userGapMs = activeSettings.cooldownSeconds * 1_000L,
+                activeSettings = activeSettings,
+                powerProfile = powerProfile
             )
 
             val nextPollAt = stateMutex.withLock {
                 state.trackedJobs.minOfOrNull { it.nextPollAtMs }
             }
             val sleepMs = if (nextPollAt != null) {
-                (nextPollAt - System.currentTimeMillis()).coerceIn(250L, 3_000L)
+                (nextPollAt - System.currentTimeMillis()).coerceIn(300L, powerProfile.pollSteadyMs)
             } else {
-                800L
+                powerProfile.idleSleepCapMs.coerceAtMost(2_500L)
             }
             withTimeoutOrNull(sleepMs) { updaterWake.receive() }
         }
@@ -899,7 +974,8 @@ class BatchArchiveWorker(
         job: TrackedJob,
         pollResult: Spn2PollResult,
         completedNowMs: Long,
-        effectiveGapMs: Long
+        effectiveGapMs: Long,
+        powerProfile: PowerProfile
     ): Boolean {
         val repository = container.archiveRepository
 
@@ -911,9 +987,9 @@ class BatchArchiveWorker(
                     job.embedsCaptured = pollResult.embedsCount + pollResult.outlinksCount
                     val elapsed = completedNowMs - job.startedAtMs
                     val interval = if (elapsed < FAST_POLL_WINDOW_MS) {
-                        FAST_POLL_INTERVAL_MS
+                        powerProfile.pollFastMs
                     } else {
-                        STEADY_POLL_INTERVAL_MS
+                        powerProfile.pollSteadyMs
                     }
                     job.nextPollAtMs = completedNowMs + interval
                 }
@@ -1087,11 +1163,15 @@ class BatchArchiveWorker(
     private suspend fun pruneDeletedTrackedJobs(state: PipelineState, stateMutex: Mutex): Boolean {
         val repository = container.archiveRepository
         val snapshot = stateMutex.withLock { state.trackedJobs.toList() }
+        if (snapshot.isEmpty()) return false
         val toRemove = mutableListOf<TrackedJob>()
         val terminalIds = mutableListOf<Long>()
 
+        // Single batch SQLite query instead of N individual queries per loop tick
+        val dbItems = repository.getByIds(snapshot.map { it.itemId })
+
         for (job in snapshot) {
-            val dbItem = repository.getById(job.itemId)
+            val dbItem = dbItems[job.itemId]
             val stillTrackingSameJob = dbItem != null &&
                 dbItem.status == ArchiveStatus.PROCESSING &&
                 dbItem.jobId == job.jobId
@@ -1145,7 +1225,9 @@ class BatchArchiveWorker(
         state: PipelineState,
         stateMutex: Mutex,
         telemetryMutex: Mutex,
-        userGapMs: Long
+        userGapMs: Long,
+        activeSettings: BatchSettings,
+        powerProfile: PowerProfile
     ) {
         telemetryMutex.withLock {
             val repository = container.archiveRepository
@@ -1157,6 +1239,13 @@ class BatchArchiveWorker(
 
             val snap = stateMutex.withLock {
                 val liveRate = calculateUrlsPerMinute(state.completedTimestampsMs, state.batchStartedMs, now)
+                if (now - state.lastSparklineSampleMs >= SPARKLINE_SAMPLE_INTERVAL_MS || state.throughputHistory.isEmpty()) {
+                    state.lastSparklineSampleMs = now
+                    state.throughputHistory.addLast(liveRate)
+                    while (state.throughputHistory.size > MAX_SPARKLINE_SAMPLES) {
+                        state.throughputHistory.removeFirst()
+                    }
+                }
                 val primaryJob = state.trackedJobs.minByOrNull { it.startedAtMs }
                 TelemetrySnapshot(
                     trackedCount = state.trackedJobs.size,
@@ -1166,14 +1255,17 @@ class BatchArchiveWorker(
                     primaryStartedAtMs = primaryJob?.startedAtMs ?: 0L,
                     totalEmbeds = state.trackedJobs.sumOf { it.embedsCaptured },
                     liveRate = liveRate,
+                    throughputSamples = state.throughputHistory.toFloatArray(),
                     currentPaceMs = maxOf(userGapMs, state.learnedMinGapMs),
                     consecutiveRateLimits = state.consecutiveRateLimits,
                     consecutiveSlotWaits = state.consecutiveSlotWaits,
                     nextAllowedSubmitAtMs = state.nextAllowedSubmitAtMs,
-                    isSubmittingNow = state.isSubmittingNow
+                    isSubmittingNow = state.isSubmittingNow,
+                    cdxSkippedCount = state.cdxSkippedCount
                 )
             }
 
+            val ecoTag = if (powerProfile.isEcoActive) " · Eco" else ""
             val (phase, cooldownUntil, statusDetail, subtitle) = when {
                 snap.consecutiveRateLimits > 0 && snap.nextAllowedSubmitAtMs > now -> {
                     val sec = ((snap.nextAllowedSubmitAtMs - now + 500L) / 1_000L).coerceAtLeast(1L)
@@ -1191,7 +1283,7 @@ class BatchArchiveWorker(
                         PHASE_WAITING_SLOT,
                         snap.nextAllowedSubmitAtMs,
                         "Slots busy · checking in ${sec}s$updating",
-                        "Waiting for open SPN2 slot (${sec}s)"
+                        "Waiting for open SPN2 slot (${sec}s)$ecoTag"
                     )
                 }
                 snap.isSubmittingNow -> {
@@ -1200,7 +1292,7 @@ class BatchArchiveWorker(
                         PHASE_SUBMITTING,
                         0L,
                         "Submitting #$currentIndex/$totalCount$trackedNote",
-                        "Submitting ${shortHostPath(snap.primaryJobUrl)}"
+                        "${activeSettings.engineMode.shortLabel}$ecoTag · ${shortHostPath(snap.primaryJobUrl)}"
                     )
                 }
                 snap.trackedCount > 0 -> {
@@ -1208,7 +1300,7 @@ class BatchArchiveWorker(
                         PHASE_PROCESSING,
                         if (snap.nextAllowedSubmitAtMs > now) snap.nextAllowedSubmitAtMs else 0L,
                         "${snap.trackedCount} submitted · updating",
-                        "${snap.trackedCount} updating · #$currentIndex/$totalCount"
+                        "${activeSettings.engineMode.shortLabel}$ecoTag · ${snap.trackedCount} updating · #$currentIndex/$totalCount"
                     )
                 }
                 snap.nextAllowedSubmitAtMs > now -> {
@@ -1217,7 +1309,7 @@ class BatchArchiveWorker(
                         PHASE_COOLDOWN,
                         snap.nextAllowedSubmitAtMs,
                         "Next link in ${sec}s",
-                        "Submitting next in ${sec}s"
+                        "${activeSettings.engineMode.shortLabel}$ecoTag · next in ${sec}s"
                     )
                 }
                 else -> {
@@ -1225,14 +1317,14 @@ class BatchArchiveWorker(
                         PHASE_SUBMITTING,
                         0L,
                         "Preparing #$currentIndex/$totalCount",
-                        "Preparing #$currentIndex of $totalCount"
+                        "${activeSettings.engineMode.shortLabel}$ecoTag · #$currentIndex of $totalCount"
                     )
                 }
             }
 
-            val progressSig = "$phase|$completedCount|$totalCount|${snap.trackedCount}|${snap.availableSlots}|${snap.primaryJobId}|${snap.currentPaceMs}"
+            val progressSig = "$phase|$completedCount|$totalCount|${snap.trackedCount}|${snap.availableSlots}|${snap.primaryJobId}|${snap.currentPaceMs}|${snap.cdxSkippedCount}|${powerProfile.isEcoActive}"
             val shouldEmitProgress = stateMutex.withLock {
-                if (progressSig != state.lastProgressSignature || (now - state.lastProgressTimeMs) >= MIN_PROGRESS_REFRESH_MS) {
+                if (progressSig != state.lastProgressSignature || (now - state.lastProgressTimeMs) >= powerProfile.progressMinRefreshMs) {
                     state.lastProgressSignature = progressSig
                     state.lastProgressTimeMs = now
                     true
@@ -1254,14 +1346,18 @@ class BatchArchiveWorker(
                     processingStartedMs = snap.primaryStartedAtMs,
                     embedsCaptured = snap.totalEmbeds,
                     urlsPerMinute = snap.liveRate,
+                    throughputSamples = snap.throughputSamples,
                     effectivePaceMs = snap.currentPaceMs,
+                    engineModeId = activeSettings.engineMode.id,
+                    ecoModeActive = powerProfile.isEcoActive,
+                    cdxSkippedCount = snap.cdxSkippedCount,
                     statusDetail = statusDetail
                 )
             }
 
-            val notifSig = "$phase|$completedCount|$totalCount|${snap.trackedCount}|${snap.availableSlots}"
+            val notifSig = "$phase|$completedCount|$totalCount|${snap.trackedCount}|${snap.availableSlots}|${powerProfile.isEcoActive}"
             val shouldEmitNotif = stateMutex.withLock {
-                if (notifSig != state.lastNotifSignature || (now - state.lastNotifTimeMs) >= MIN_NOTIF_REFRESH_MS) {
+                if (notifSig != state.lastNotifSignature || (now - state.lastNotifTimeMs) >= powerProfile.notifMinRefreshMs) {
                     state.lastNotifSignature = notifSig
                     state.lastNotifTimeMs = now
                     true
@@ -1390,13 +1486,193 @@ class BatchArchiveWorker(
         }
     }
 
+    private fun resolvePowerProfile(settings: BatchSettings): PowerProfile {
+        val powerManager = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isScreenOn = powerManager?.isInteractive ?: true
+        val isOsPowerSave = powerManager?.isPowerSaveMode ?: false
+        val isCharging = isDeviceCharging()
+
+        val useEco = when (settings.powerMode) {
+            BatteryPowerMode.MAX_PERFORMANCE -> false
+            BatteryPowerMode.ULTRA_SAVER -> true
+            BatteryPowerMode.ADAPTIVE_ECO -> (!isScreenOn && !isCharging) || isOsPowerSave
+        }
+
+        val maxBurst = when {
+            settings.powerMode == BatteryPowerMode.ULTRA_SAVER -> 2
+            useEco -> 2
+            settings.engineMode == ArchivingEngineMode.TURBO_BURST -> MAX_PARALLEL_BURST_TURBO
+            else -> MAX_PARALLEL_BURST
+        }
+
+        return if (useEco) {
+            PowerProfile(
+                isEcoActive = true,
+                pollFastMs = ECO_FAST_POLL_INTERVAL_MS,
+                pollSteadyMs = ECO_STEADY_POLL_INTERVAL_MS,
+                slotProbeFastMs = ECO_FAST_SLOT_PROBE_MS,
+                slotProbeSteadyMs = ECO_STEADY_SLOT_PROBE_MS,
+                progressMinRefreshMs = ECO_PROGRESS_REFRESH_MS,
+                notifMinRefreshMs = ECO_NOTIF_REFRESH_MS,
+                idleSleepCapMs = ECO_IDLE_SLEEP_CAP_MS,
+                maxBurstCap = maxBurst
+            )
+        } else {
+            PowerProfile(
+                isEcoActive = false,
+                pollFastMs = FAST_POLL_INTERVAL_MS,
+                pollSteadyMs = STEADY_POLL_INTERVAL_MS,
+                slotProbeFastMs = FAST_SLOT_PROBE_INTERVAL_MS,
+                slotProbeSteadyMs = STEADY_SLOT_PROBE_INTERVAL_MS,
+                progressMinRefreshMs = MIN_PROGRESS_REFRESH_MS,
+                notifMinRefreshMs = MIN_NOTIF_REFRESH_MS,
+                idleSleepCapMs = 1_500L,
+                maxBurstCap = maxBurst
+            )
+        }
+    }
+
+    private fun isDeviceCharging(): Boolean {
+        val batteryIntent = runCatching {
+            applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull() ?: return false
+        val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        return status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    /**
+     * Picks up to [limit] candidates prioritizing distinct domains so parallel SPN2 bursts
+     * never hammer a single origin host simultaneously (dramatically reducing origin WAF/429s).
+     */
+    private fun pickDomainInterleavedBatch(
+        candidates: List<ArchiveItemEntity>,
+        limit: Int
+    ): List<ArchiveItemEntity> {
+        if (candidates.size <= 1 || limit <= 1) return candidates.take(limit)
+        val picked = ArrayList<ArchiveItemEntity>(limit)
+        val usedHosts = HashSet<String>()
+        val remainder = ArrayList<ArchiveItemEntity>()
+
+        for (item in candidates) {
+            if (picked.size >= limit) break
+            val host = extractHost(item.originalUrl)
+            if (host != null && usedHosts.add(host)) {
+                picked.add(item)
+            } else {
+                remainder.add(item)
+            }
+        }
+        for (item in remainder) {
+            if (picked.size >= limit) break
+            picked.add(item)
+        }
+        return picked
+    }
+
+    /**
+     * Hybrid CDX + SPN2 Pre-Filter: checks up to 3 unchecked items at the head of the queue
+     * against Wayback CDX. Already-archived URLs complete immediately with their live Wayback
+     * snapshot URL without spending an SPN2 slot or daily capture quota!
+     */
+    private suspend fun runHybridCdxPreFilter(
+        candidates: List<ArchiveItemEntity>,
+        state: PipelineState,
+        stateMutex: Mutex
+    ): List<ArchiveItemEntity> {
+        val repository = container.archiveRepository
+        val cdxClient = container.cdxApiClient
+        val toProbe = stateMutex.withLock {
+            candidates.filter { it.id !in state.cdxCheckedIds }.take(3)
+        }
+        if (toProbe.isEmpty()) return candidates
+
+        val skippedIds = HashSet<Long>()
+        for (item in toProbe) {
+            if (isStopped) break
+            val result = cdxClient.lookupSingle(item.originalUrl)
+            stateMutex.withLock { state.cdxCheckedIds.add(item.id) }
+            when (result) {
+                is CdxLookupResult.Archived -> {
+                    val snapshot = result.snapshotUrl
+                    if (snapshot.isNotBlank() && repository.exists(item.id)) {
+                        repository.markArchived(
+                            id = item.id,
+                            snapshotUrl = snapshot,
+                            timestamp = result.latestTimestamp
+                        )
+                        skippedIds.add(item.id)
+                        stateMutex.withLock {
+                            state.cdxSkippedCount++
+                            recordCompletion(state.completedTimestampsMs)
+                        }
+                    }
+                }
+                is CdxLookupResult.NotArchived -> Unit
+                is CdxLookupResult.Error -> {
+                    if (result.message.contains("429") || result.message.contains("rate", ignoreCase = true)) {
+                        stateMutex.withLock {
+                            state.cdxBackoffUntilMs = System.currentTimeMillis() + 30_000L
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        return if (skippedIds.isEmpty()) candidates else candidates.filterNot { it.id in skippedIds }
+    }
+
+    /**
+     * Runs a single end-of-batch automatic recovery pass for transient failures (network hiccups,
+     * timeouts, 5xx) while leaving permanent origin blocks (robots.txt, 403, 404) alone.
+     */
+    private suspend fun maybeQueueTransientAutoRecovery(
+        activeSettings: BatchSettings,
+        state: PipelineState,
+        stateMutex: Mutex
+    ): Int {
+        if (!activeSettings.autoRetryFailedOnce) return 0
+        val alreadyRan = stateMutex.withLock {
+            if (state.autoRecoveryPassRan) true else {
+                state.autoRecoveryPassRan = true
+                false
+            }
+        }
+        if (alreadyRan) return 0
+
+        val repository = container.archiveRepository
+        val retryable = repository.getRetryableFailedBatch(maxRetries = 1, limit = 60)
+            .filter { item -> isLikelyTransientError(item.errorMessage) }
+        if (retryable.isEmpty()) return 0
+
+        var requeued = 0
+        for (item in retryable) {
+            repository.resetItemToQueued(item.id)
+            requeued++
+        }
+        return requeued
+    }
+
+    private fun isLikelyTransientError(error: String?): Boolean {
+        if (error.isNullOrBlank()) return false
+        val lower = error.lowercase()
+        val permanentMarkers = listOf("robots.txt", "blocked", "403", "404", "410", "excluded", "invalid url")
+        if (permanentMarkers.any { lower.contains(it) }) return false
+        val transientMarkers = listOf("timeout", "did not finish", "500", "502", "503", "504", "network", "connection", "rate", "429", "reset")
+        return transientMarkers.any { lower.contains(it) }
+    }
+
+    private fun extractHost(url: String): String? =
+        url.toHttpUrlOrNull()?.host?.lowercase()?.removePrefix("www.")
+
     private data class SubmitSnapshot(
         val trackedCount: Int,
         val effectiveCeiling: Int,
         val nextAllowedMs: Long,
         val effectiveGapMs: Long,
         val activeIds: Set<Long>,
-        val notBeforeSnapshot: Map<Long, Long>
+        val notBeforeSnapshot: Map<Long, Long>,
+        val hostNotBeforeSnapshot: Map<String, Long>
     )
 
     private data class TelemetrySnapshot(
@@ -1407,11 +1683,13 @@ class BatchArchiveWorker(
         val primaryStartedAtMs: Long,
         val totalEmbeds: Int,
         val liveRate: Float,
+        val throughputSamples: FloatArray,
         val currentPaceMs: Long,
         val consecutiveRateLimits: Int,
         val consecutiveSlotWaits: Int,
         val nextAllowedSubmitAtMs: Long,
-        val isSubmittingNow: Boolean
+        val isSubmittingNow: Boolean,
+        val cdxSkippedCount: Int
     )
 
     private data class Quad(
@@ -1433,7 +1711,11 @@ class BatchArchiveWorker(
         processingStartedMs: Long,
         embedsCaptured: Int,
         urlsPerMinute: Float,
+        throughputSamples: FloatArray = floatArrayOf(),
         effectivePaceMs: Long,
+        engineModeId: String = "",
+        ecoModeActive: Boolean = false,
+        cdxSkippedCount: Int = 0,
         statusDetail: String
     ) {
         setProgress(
@@ -1449,7 +1731,11 @@ class BatchArchiveWorker(
                 .putLong(KEY_PROCESSING_STARTED_MS, processingStartedMs)
                 .putInt(KEY_EMBEDS_CAPTURED, embedsCaptured)
                 .putFloat(KEY_URLS_PER_MINUTE, urlsPerMinute)
+                .putFloatArray(KEY_THROUGHPUT_SAMPLES, throughputSamples)
                 .putLong(KEY_EFFECTIVE_PACE_MS, effectivePaceMs)
+                .putString(KEY_ENGINE_MODE, engineModeId)
+                .putBoolean(KEY_ECO_MODE_ACTIVE, ecoModeActive)
+                .putInt(KEY_CDX_SKIPPED_COUNT, cdxSkippedCount)
                 .putString(KEY_STATUS_DETAIL, statusDetail)
                 .build()
         )
@@ -1463,6 +1749,8 @@ class BatchArchiveWorker(
         indeterminate: Boolean
     ): ForegroundInfo {
         val pendingIntent = createMainPendingIntent()
+        val pausePendingIntent = createControlPendingIntent(BatchControlReceiver.ACTION_PAUSE_BATCH, 101)
+        val cancelPendingIntent = createControlPendingIntent(BatchControlReceiver.ACTION_CANCEL_BATCH, 102)
 
         val notification = NotificationCompat.Builder(
             applicationContext,
@@ -1479,12 +1767,26 @@ class BatchArchiveWorker(
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setProgress(total.coerceAtLeast(1), completed.coerceAtLeast(0), indeterminate)
             .setContentIntent(pendingIntent)
+            .addAction(0, "Pause", pausePendingIntent)
+            .addAction(0, "Cancel", cancelPendingIntent)
             .build()
 
         return ForegroundInfo(
             NOTIFICATION_ID,
             notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+    }
+
+    private fun createControlPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(applicationContext, BatchControlReceiver::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            applicationContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
@@ -1554,7 +1856,11 @@ class BatchArchiveWorker(
         const val KEY_PROCESSING_STARTED_MS = "processing_started_ms"
         const val KEY_EMBEDS_CAPTURED = "embeds_captured"
         const val KEY_URLS_PER_MINUTE = "urls_per_minute"
+        const val KEY_THROUGHPUT_SAMPLES = "throughput_samples"
         const val KEY_EFFECTIVE_PACE_MS = "effective_pace_ms"
+        const val KEY_ENGINE_MODE = "engine_mode"
+        const val KEY_ECO_MODE_ACTIVE = "eco_mode_active"
+        const val KEY_CDX_SKIPPED_COUNT = "cdx_skipped_count"
         const val KEY_STATUS_DETAIL = "status_detail"
         const val KEY_ERROR_MESSAGE = "error_message"
 
@@ -1573,6 +1879,8 @@ class BatchArchiveWorker(
         private const val INITIAL_POLL_DELAY_MS = 1_800L
         private const val FAST_POLL_INTERVAL_MS = 2_200L
         private const val STEADY_POLL_INTERVAL_MS = 4_000L
+        private const val ECO_FAST_POLL_INTERVAL_MS = 5_500L
+        private const val ECO_STEADY_POLL_INTERVAL_MS = 9_500L
         private const val POLL_COALESCE_WINDOW_MS = 1_100L
         private const val FAST_POLL_WINDOW_MS = 25_000L
         private const val MID_FLIGHT_RECOVERY_MS = 40_000L
@@ -1581,14 +1889,23 @@ class BatchArchiveWorker(
         private const val MAX_POLL_DURATION_OUTLINKS_MS = 210_000L
         private const val TRANSIENT_POLL_RETRY_DELAY_MS = 3_000L
         private const val MIN_NOTIF_REFRESH_MS = 4_000L
+        private const val ECO_NOTIF_REFRESH_MS = 12_000L
         private const val MIN_PROGRESS_REFRESH_MS = 1_000L
+        private const val ECO_PROGRESS_REFRESH_MS = 6_000L
+        private const val ECO_IDLE_SLEEP_CAP_MS = 4_500L
         private const val THROUGHPUT_WINDOW_MS = 180_000L
+        private const val SPARKLINE_SAMPLE_INTERVAL_MS = 8_000L
+        private const val MAX_SPARKLINE_SAMPLES = 16
 
         // Background live slot probing (never delays submission!)
         private const val FAST_SLOT_PROBE_INTERVAL_MS = 1_800L
         private const val STEADY_SLOT_PROBE_INTERVAL_MS = 5_000L
+        private const val ECO_FAST_SLOT_PROBE_MS = 4_500L
+        private const val ECO_STEADY_SLOT_PROBE_MS = 13_000L
         private const val MAX_SLOT_WAIT_MS = 2_500L
         private const val MAX_PARALLEL_BURST = 3
+        private const val MAX_PARALLEL_BURST_TURBO = 4
+        private const val HOST_ERROR_COOLDOWN_MS = 18_000L
 
         // Generous local tracking buffer: open SPN2 server slots are filled immediately
         // even before earlier `/save/status` polls report completion!
